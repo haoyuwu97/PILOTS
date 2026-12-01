@@ -15,7 +15,42 @@ PILOTS uses CMake.
    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
    cmake --build build -j
 
-The executable will be available as ``build/pilots``.
+The executable will be available as ``build/pilots`` on single-configuration
+generators. For an installation shared by several projects, run:
+
+.. code-block:: bash
+
+   cmake --install build --prefix "$PWD/install" --config Release
+   ./install/bin/pilots --list-measures
+   cmake -S tests/installed_consumer -B consumer-build -DCMAKE_PREFIX_PATH="$PWD/install"
+   cmake --build consumer-build --config Release
+
+The external project uses these CMake commands:
+
+.. code-block:: cmake
+
+   find_package(PILOTS 0.2 CONFIG REQUIRED)
+   add_executable(consumer main.cpp)
+   target_link_libraries(consumer PRIVATE PILOTS::core)
+
+The imported target provides headers, the C++20 requirement, compiled
+measure registrations and, when enabled, the OpenMP dependency. The
+installed executable is also available as the target ``PILOTS::pilots``.
+Set ``PILOTS_ENABLE_OPENMP=OFF`` when configuring a serial installation.
+The relocation test moves the installation to a second prefix before
+building and running an external client:
+
+.. code-block:: bash
+
+   python3 tests/installed_package.py build --config Release
+
+The current development CLI identifies itself as ``0.2.0-dev1``. CMake
+matches package requests within the same major and minor series. Projects
+that compiled the earlier inline registry should rebuild their measures
+and link the exported library target. The Python distribution
+``pilotsio`` installs separately with ``python -m pip install ./python``.
+Point ``PILOTS_BIN`` at the installed executable or add its directory to
+your path before launching an analysis from Python.
 
 Run
 ---

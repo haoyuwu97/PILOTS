@@ -2,11 +2,22 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 
-def _resolve_output_path(output_dir: Path, p: str) -> Path:
+def _resolve_output_path(output_dir: Path, p: str, recorded_dir: str) -> Path:
+    # Native indexes can store a complete producer-side path (absolute or
+    # relative to the CLI's working directory). Keep its layout on relocation.
+    if recorded_dir:
+        windows = "\\" in p or "\\" in recorded_dir or PureWindowsPath(recorded_dir).drive
+        flavour = PureWindowsPath if windows else PurePosixPath
+        try:
+            relative = flavour(p).relative_to(flavour(recorded_dir))
+        except ValueError:
+            pass
+        else:
+            return output_dir.joinpath(*relative.parts).resolve(strict=False)
     pp = Path(p)
     return pp if pp.is_absolute() else (output_dir / pp).resolve(strict=False)
 
@@ -73,7 +84,8 @@ class PilotsResults:
         p = str(outputs[output_index].get("path", ""))
         if not p:
             raise KeyError(f"Measure '{m.get('instance')}' output has empty path")
-        return _resolve_output_path(self.output_dir, p)
+        recorded_dir = self.load_index().get("run", {}).get("output_dir", "")
+        return _resolve_output_path(self.output_dir, p, recorded_dir)
 
     def dataset_columns(self, measure: Union[str, Dict[str, Any]], output_index: int = 0) -> List[str]:
         m = self.find_measure(measure) if isinstance(measure, str) else measure

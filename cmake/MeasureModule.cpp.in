@@ -1,0 +1,7 @@
+// Keep the existing self-registering translation unit intact. The registry
+// references this symbol so a static linker also loads its factory objects.
+#include "@module_filename@"
+
+namespace pilots::detail {
+void @anchor@() {}
+}

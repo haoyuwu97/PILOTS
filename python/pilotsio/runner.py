@@ -104,7 +104,7 @@ def _materialize_config(
 
     # sanity: dt must be present for scientific correctness
     if not out.has("general", "dt"):
-        raise ValueError("PILOTS requires [general] dt to be set (simulation time per frame).")
+        raise ValueError("PILOTS requires [general] dt in seconds per simulation timestep.")
 
     return out
 

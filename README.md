@@ -14,24 +14,30 @@ New observables can be added as *measures*. The platform handles the trajectory 
 - [Adding a measure](https://haoyuwu97.github.io/PILOTS/adding-measures.html)
 
 ---
-## Build
+## Build and install
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
+cmake --build build --parallel
+cmake --install build --prefix "$PWD/install"
 ```
 
 ---
 ## Run
 
 ```bash
-./build/pilots --config path/to/config.ini --threads 8
+./install/bin/pilots --config path/to/config.ini --threads 8
 ```
 
 **Useful CLI helpers**
 
 - `--list-measures` prints the registered measure types.
 - `--validate-config` parses and validates a configuration without processing the trajectory.
+
+External C++20 projects can use `find_package(PILOTS 0.2 CONFIG REQUIRED)`
+and link `PILOTS::core`. Pass the installation prefix in `CMAKE_PREFIX_PATH`
+when configuring the consuming project. The package also exports the CLI as
+`PILOTS::pilots`. [C++ installation example](tests/installed_consumer/CMakeLists.txt)
 
 ---
 ## Python Wrapper (`pilotsio`)
@@ -41,7 +47,8 @@ This repository also ships an optional pure-Python wrapper under `python/`. It p
 From the repository root:
 
 ```bash
-python -m pip install -e python
+python -m pip install ./python
+export PILOTS_BIN="$PWD/install/bin/pilots"
 ```
 
 Optional DataFrame support:

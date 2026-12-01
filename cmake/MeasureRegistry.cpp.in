@@ -1,0 +1,13 @@
+#include "pilots/measures/MeasureRegistry.hpp"
+
+namespace pilots::detail {
+@module_declarations@}
+
+namespace pilots {
+
+MeasureRegistry& MeasureRegistry::instance() {
+  static MeasureRegistry registry;
+@module_references@  return registry;
+}
+
+} // namespace pilots

@@ -153,10 +153,7 @@ struct MeasureFactoryEntry {
 
 class MeasureRegistry {
 public:
-  static MeasureRegistry& instance() {
-    static MeasureRegistry r;
-    return r;
-  }
+  static MeasureRegistry& instance();
 
   void register_factory(MeasureFactoryEntry e) {
     if (e.type.empty()) throw std::runtime_error("MeasureRegistry: factory type is empty");

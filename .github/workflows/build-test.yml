@@ -1,0 +1,38 @@
+name: Build, test and install
+
+on:
+  push:
+    branches: [main, sai/pilots-release-candidate]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - {shared: "OFF", openmp: "ON", expect_openmp: "1"}
+          - {shared: "ON", openmp: "OFF", expect_openmp: "0"}
+    env:
+      OMP_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=${{ matrix.shared }} -DPILOTS_ENABLE_OPENMP=${{ matrix.openmp }}
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Run regressions
+        run: ctest --test-dir build --output-on-failure
+      - name: Test a relocated installation from an external C++ project
+        run: python3 tests/installed_package.py build --config Release --expect-openmp ${{ matrix.expect_openmp }}
+      - name: Test the installed Python package with the installed CLI
+        run: |
+          cmake --install build --prefix "$RUNNER_TEMP/pilots-prefix"
+          python3 -m venv "$RUNNER_TEMP/pilots-python"
+          py="$RUNNER_TEMP/pilots-python/bin/python"
+          "$py" -m pip install ./python
+          "$py" -I python/tests/installed_results.py --pilots "$RUNNER_TEMP/pilots-prefix/bin/pilots"

@@ -40,6 +40,7 @@ void check_permutation(const fs::path& path, std::int64_t id) {
   pilots::LammpsDumpReader reader(path.string());
   pilots::Frame data;
   require(reader.next(data) && reader.tell_offset() == first.size(), "first frame or offset");
+  data = pilots::Frame{};  // A reader consumer may retain each completed Frame separately.
   require(reader.next(data) && data.timestep == 1, "permuted frame missing");
   require(data.id.at(0) == id && data.id.at(1) == 1, "canonical ID order changed");
   require(data.xu.at(0) == 4 && data.yu.at(0) == 5 && data.zu.at(0) == 6 &&

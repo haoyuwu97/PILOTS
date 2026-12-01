@@ -24,6 +24,7 @@ For most users, the shortest path through the manual is:
    groups
    topology
    periodic-geometry
+   portable-frames
    trajectory-time
    mapping
    checkpoint-follow

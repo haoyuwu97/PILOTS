@@ -36,3 +36,4 @@ jobs:
           py="$RUNNER_TEMP/pilots-python/bin/python"
           "$py" -m pip install ./python
           "$py" -I python/tests/installed_results.py --pilots "$RUNNER_TEMP/pilots-prefix/bin/pilots"
+          "$py" -I python/tests/installed_frames.py --pilots "$RUNNER_TEMP/pilots-prefix/bin/pilots"

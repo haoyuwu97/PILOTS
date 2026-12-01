@@ -934,7 +934,7 @@ FamilyCommonOptions make_family_common_options(const IniConfig& cfg,
   FamilyCommonOptions opt;
   opt.frame_start = frame_start;
   opt.frame_end = (corr_spec.type == "exact")
-      ? resolve_exact_frame_end(corr_spec, env.follow, frame_start, frame_end, env.input_path)
+      ? resolve_exact_frame_end(corr_spec, env.follow, frame_start, frame_end, env.count_input_frames)
       : frame_end;
   opt.diag_mask = diag_mask_out;
   opt.remove_drift = cfg.get_bool(section, "remove_drift", std::optional<bool>(true));

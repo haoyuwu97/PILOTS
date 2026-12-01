@@ -928,7 +928,7 @@ std::unique_ptr<IMeasure> directional_msd_create(const IniConfig& cfg,
   opt.range.frame_end = resolve_exact_frame_end(parse_correlator_spec(cfg, section, env.dt), env.follow,
                                                 opt.range.frame_start,
                                                 cfg.get_int64(section, "frame_end", std::optional<std::int64_t>(-1)),
-                                                env.input_path);
+                                                env.count_input_frames);
   opt.range.dry_run = env.dry_run;
   opt.corr = parse_correlator_spec(cfg, section, env.dt);
   opt.remove_drift = remove_drift;
@@ -963,7 +963,7 @@ std::unique_ptr<IMeasure> directional_isf_create(const IniConfig& cfg,
   opt.range.frame_end = resolve_exact_frame_end(parse_correlator_spec(cfg, section, env.dt), env.follow,
                                                 opt.range.frame_start,
                                                 cfg.get_int64(section, "frame_end", std::optional<std::int64_t>(-1)),
-                                                env.input_path);
+                                                env.count_input_frames);
   opt.range.dry_run = env.dry_run;
   opt.corr = parse_correlator_spec(cfg, section, env.dt);
   opt.remove_drift = remove_drift;

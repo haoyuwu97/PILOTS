@@ -1,0 +1,38 @@
+PILOTS_FRAMESET 1
+length_unit nm
+step_seconds 2e-13
+model_id ionic-film-fixture-v1
+parent_id prescribed-slab
+protocol_id translated-cations
+coordinates unwrapped_cartesian
+pbc xyz
+species 4
+TYPE 11 matrix
+TYPE 3 cation
+TYPE 7 anion
+TYPE 20 solvent
+columns id type mol xu yu zu
+FRAME 100 6
+BOX -0.2 1.8 0 1.6 -0.1 1.5 0.2 -0.1 0.1
+40 11 4 0.50 0.50 0.20
+71 3 0 1.78 0.50 0.95
+72 3 0 0.90 1.10 0.90
+81 7 0 -0.16 0.50 0.95
+82 7 0 0.73 -0.50 0.90
+50 20 8 0.15 0.95 1.20
+FRAME 105 6
+BOX -0.2 1.8 0 1.6 -0.1 1.5 0.2 -0.1 0.1
+82 7 0 0.73 -0.50 0.90
+72 3 0 0.90 1.10 1.00
+40 11 4 0.50 0.50 0.20
+50 20 8 0.15 0.95 1.20
+81 7 0 -0.16 0.50 0.95
+71 3 0 1.88 0.50 0.95
+FRAME 115 6
+BOX -0.2 1.8 0 1.6 -0.1 1.5 0.2 -0.1 0.1
+50 20 8 0.15 0.95 1.20
+81 7 0 -0.16 0.50 0.95
+40 11 4 0.50 0.50 0.20
+71 3 0 2.08 0.50 0.95
+82 7 0 0.73 -0.50 0.90
+72 3 0 0.90 1.10 0.80

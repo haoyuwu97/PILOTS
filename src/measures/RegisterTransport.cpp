@@ -894,7 +894,7 @@ std::unique_ptr<IMeasure> current_acf_create(const IniConfig& cfg,
   opt.vector_z_field = cfg.get_string(section, "vector_z_field", std::optional<std::string>("vz"));
   opt.kbt = cfg.get_double(section, "kbt");
   opt.corr = parse_correlator_spec(cfg, section, env.dt);
-  opt.range.frame_end = resolve_exact_frame_end(opt.corr, env.follow, opt.range.frame_start, opt.range.frame_end, env.input_path);
+  opt.range.frame_end = resolve_exact_frame_end(opt.corr, env.follow, opt.range.frame_start, opt.range.frame_end, env.count_input_frames);
 
   const fs::path out = resolve_measure_output_path(cfg, section, env, "output", "current_acf.dat");
 
@@ -934,7 +934,7 @@ std::unique_ptr<IMeasure> conductivity_einstein_create(const IniConfig& cfg,
   opt.q_field = cfg.get_string(section, "q_field", std::optional<std::string>("q"));
   opt.kbt = cfg.get_double(section, "kbt");
   opt.corr = parse_correlator_spec(cfg, section, env.dt);
-  opt.range.frame_end = resolve_exact_frame_end(opt.corr, env.follow, opt.range.frame_start, opt.range.frame_end, env.input_path);
+  opt.range.frame_end = resolve_exact_frame_end(opt.corr, env.follow, opt.range.frame_start, opt.range.frame_end, env.count_input_frames);
 
   const auto q0 = frame0.require_dfield(opt.q_field);
   const std::vector<double> q_sel = selected_field_copy(sel, q0);

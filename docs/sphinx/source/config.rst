@@ -23,11 +23,18 @@ A typical layout is:
 ---------
 
 ``input``
-   Path to the LAMMPS text dump file.
+   Path to the trajectory file. Select its reader with ``input_format``.
+
+``input_format``
+   Defaults to ``lammps``. The engine-neutral ``pilots_frames_v1`` reader uses a
+   header that declares length units, integration timestep and species. See
+   :doc:`portable-frames`.
 
 ``dt``
    Duration of one integrator timestep. A separation of 600 integration steps
-   at 2 fs per step is 1.2 ps. Set ``dt = 2e-15`` for output in seconds.
+   at 2 fs per step is 1.2 ps. For LAMMPS, set ``dt = 2e-15`` for output
+   in seconds. The portable reader takes this value from the file and checks
+   agreement if the configuration also supplies it.
 
 ``expected_timestep_stride``
    Optional positive integer. Set this to the number of integration steps

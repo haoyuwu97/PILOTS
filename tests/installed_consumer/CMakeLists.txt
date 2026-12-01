@@ -4,6 +4,10 @@ project(pilots_consumer LANGUAGES CXX)
 find_package(PILOTS 0.2 CONFIG REQUIRED)
 add_executable(consumer main.cpp)
 target_link_libraries(consumer PRIVATE PILOTS::core)
+add_executable(external_reader registered_reader.cpp)
+target_link_libraries(external_reader PRIVATE PILOTS::core)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/external-reader-$<CONFIG>.txt"
+     CONTENT "$<TARGET_FILE:external_reader>\n")
 
 # Expose the actual paths picked by the consuming build, including with
 # multiconfig generators. The relocation test checks their provenance.

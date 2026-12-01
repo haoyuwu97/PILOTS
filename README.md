@@ -1,7 +1,7 @@
 # PILOTS: Physical Integrated Library for Observables & Trajectories in Simulations
 
 ## Overview
-PILOTS is a high-performance, reproducible trajectory-analysis runner for large-scale molecular simulations. The current v1 scope targets **LAMMPS** trajectories (text dump, with optional LAMMPS data topology).
+PILOTS is a high-performance, reproducible trajectory-analysis runner for large-scale molecular simulations. The CLI reads LAMMPS text dumps and the engine-neutral PILOTS frame format. C++ applications can register additional readers with the analysis runner.
 New observables can be added as *measures*. The platform handles the trajectory loop, selection, topology and graph primitives, auditing, and `results.json` indexing. Each measure declares whether it can restore its accumulated state.
 
 ---
@@ -44,6 +44,8 @@ Try the [simple-liquid coordination example](examples/simple_liquid/README.md) t
 
 The [nonconducting-polymer MSD example](examples/nonconducting_polymer/README.md) shows how irregularly spaced frames contribute to displacement estimates at different physical lags. [Trajectory time and lag support](docs/sphinx/source/trajectory-time.rst)
 
+The [ionic film example](examples/ionic_film/README.md) uses named species to reproduce a contact count across two input representations.
+
 ## Python Wrapper (`pilotsio`)
 
 This repository also ships an optional pure-Python wrapper under `python/`. It provides a small config DSL, a `subprocess` launcher for the `pilots` binary, and a helper for reading `results.json` and text datasets.
@@ -64,7 +66,7 @@ python -m pip install -e "python[pandas]"
 ---
 ## Capabilities (v1)
 
-- **Reader:** LAMMPS text dumps with explicit full periodicity, using unwrapped Cartesian coordinates or wrapped coordinates and image flags. Orthorhombic and restricted triclinic cells are supported. [Periodic geometry and input formats](docs/sphinx/source/periodic-geometry.rst)
+- **Reader:** The [portable frames interface](docs/sphinx/source/portable-frames.rst) defines units, species, cell geometry and unwrapped positions in a stream. LAMMPS text dumps with explicit full periodicity, using unwrapped Cartesian coordinates or wrapped coordinates and image flags. Orthorhombic and restricted triclinic cells are supported. [Periodic geometry and input formats](docs/sphinx/source/periodic-geometry.rst)
 - **Streaming and restart:** Configure periodic output with `flush_every_frames` or `flush_every_seconds`. Checkpoint recovery supports exact MSD on a bounded offline window and multitau MSD in offline or follow mode. [Checkpoint configuration and migration](docs/sphinx/source/checkpoint-follow.rst)
 - **Topology:** optional loading of LAMMPS data `masses/bonds/angles/dihedrals/impropers`, audited in `results.json`.
 - **Selection:** `[groups]` + `[topo_groups]` + boolean combination (`& | !`) with dynamic-selection auditing.

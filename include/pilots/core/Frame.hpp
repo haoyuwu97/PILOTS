@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -37,6 +38,9 @@ struct Frame {
   const FieldSchema* extra_schema = nullptr;
   std::vector<std::vector<double>> extra_values;   // [field_id][i]
   std::vector<unsigned char> extra_present;        // [field_id] 0/1 for current frame
+
+  // Optional type-to-species dictionary. Like extra_schema, it is owned by the reader.
+  const std::map<int, std::string>* species_labels = nullptr;
 
   void resize(std::size_t n) {
     natoms = n;

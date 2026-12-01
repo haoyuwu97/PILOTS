@@ -1,11 +1,13 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -141,6 +143,7 @@ struct SelectorSpec {
   std::vector<std::pair<std::int64_t,std::int64_t>> type_ranges;
   std::vector<std::pair<std::int64_t,std::int64_t>> mol_ranges;
   std::vector<std::pair<std::int64_t,std::int64_t>> id_ranges;
+  std::vector<std::string> species_names;
   Region region;
 };
 
@@ -175,6 +178,17 @@ inline SelectorSpec parse_selector_expression(const std::string& selector_raw) {
     }
     const std::string field = trim(clause.substr(0, colon));
     const std::string rhs   = trim(clause.substr(colon + 1));
+
+    if (field == "species") {
+      if (!spec.species_names.empty()) {
+        throw std::runtime_error("Selection: list all species in one species clause");
+      }
+      spec.species_names = split_csv_trim(rhs);
+      if (spec.species_names.size() != 1 + static_cast<std::size_t>(std::count(rhs.begin(), rhs.end(), ','))) {
+        throw std::runtime_error("Selection: empty label in species selector '" + clause + "'");
+      }
+      continue;
+    }
 
     if (rhs == "*" || rhs == "all") {
       // means "no filter" for this field
@@ -259,6 +273,7 @@ inline SelectorSpec parse_selector_expression(const std::string& selector_raw) {
 // Basic forms (backward compatible):
 //   "*" or "all"                  -> all atoms
 //   "type:*" or "type:1,2"        -> by type
+//   "species:Na,Cl"                -> by a declared species label (case-sensitive)
 //   "mol:1-100"                    -> by molecule id
 //   "id:5,9-12"                    -> by atom id
 //
@@ -281,10 +296,28 @@ inline Selection build_selection_from_selector(const Frame& frame, std::string n
   // Strict dependency checks for core metadata.
   // We only require type/mol if the selector uses them.
   const auto ids_all = frame.require_i64field("id");
+  std::unordered_set<int> species_types;
+  if (!spec.species_names.empty()) {
+    if (!frame.species_labels || frame.species_labels->empty()) {
+      throw std::runtime_error("Selection: species selector requires a species dictionary from the trajectory");
+    }
+    for (const auto& name : spec.species_names) {
+      bool found = false;
+      for (const auto& [type, label] : *frame.species_labels) {
+        if (label == name) {
+          if (found) throw std::runtime_error("Selection: ambiguous species label '" + name + "'");
+          species_types.insert(type);
+          found = true;
+        }
+      }
+      if (!found) throw std::runtime_error("Selection: unknown species label '" + name + "'");
+    }
+  }
+
   std::span<const int> types;
   std::span<const std::int64_t> mols;
   std::span<const std::int64_t> ids;
-  if (spec.has_type) types = frame.require_intfield("type");
+  if (spec.has_type || !species_types.empty()) types = frame.require_intfield("type");
   if (spec.has_mol)  mols  = frame.require_i64field("mol");
   if (spec.has_id)   ids   = frame.require_i64field("id");
 
@@ -297,9 +330,8 @@ inline Selection build_selection_from_selector(const Frame& frame, std::string n
   for (std::size_t i = 0; i < frame.natoms; ++i) {
     const std::int64_t idv = ids_all[i];
     const std::int64_t molv = spec.has_mol ? mols[i] : 0;
-    const std::int64_t typev = spec.has_type ? static_cast<std::int64_t>(types[i]) : 0;
-
-    if (spec.has_type && !detail::in_ranges(typev, spec.type_ranges)) continue;
+    if (spec.has_type && !detail::in_ranges(types[i], spec.type_ranges)) continue;
+    if (!species_types.empty() && !species_types.contains(types[i])) continue;
     if (spec.has_mol  && !detail::in_ranges(molv,  spec.mol_ranges))  continue;
     if (spec.has_id   && !detail::in_ranges(idv,   spec.id_ranges))   continue;
 

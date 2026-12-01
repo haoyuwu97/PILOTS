@@ -159,7 +159,7 @@ def run(
     cfg:
         PilotsConfig built in Python.
     dump:
-        Path to a LAMMPS text dump.
+        Trajectory path in the configured input format (LAMMPS text dump by default).
     output_dir:
         Where outputs (including results.json) will be written.
     topology:

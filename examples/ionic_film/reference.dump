@@ -1,0 +1,45 @@
+ITEM: TIMESTEP
+100
+ITEM: NUMBER OF ATOMS
+6
+ITEM: BOX BOUNDS xy xz yz pp pp pp
+-3 20 2
+0 17 -1
+-1 15 1
+ITEM: ATOMS id type mol xu yu zu
+40 11 4 5 5 2
+50 20 8 1.5 9.5 12
+71 3 0 17.8 5 9.5
+72 3 0 9 11 9
+81 7 0 -1.6 5 9.5
+82 7 0 7.3 -5 9
+ITEM: TIMESTEP
+105
+ITEM: NUMBER OF ATOMS
+6
+ITEM: BOX BOUNDS xy xz yz pp pp pp
+-3 20 2
+0 17 -1
+-1 15 1
+ITEM: ATOMS id type mol xu yu zu
+40 11 4 5 5 2
+50 20 8 1.5 9.5 12
+71 3 0 18.8 5 9.5
+72 3 0 9 11 10
+81 7 0 -1.6 5 9.5
+82 7 0 7.3 -5 9
+ITEM: TIMESTEP
+115
+ITEM: NUMBER OF ATOMS
+6
+ITEM: BOX BOUNDS xy xz yz pp pp pp
+-3 20 2
+0 17 -1
+-1 15 1
+ITEM: ATOMS id type mol xu yu zu
+40 11 4 5 5 2
+50 20 8 1.5 9.5 12
+71 3 0 20.8 5 9.5
+72 3 0 9 11 8
+81 7 0 -1.6 5 9.5
+82 7 0 7.3 -5 9

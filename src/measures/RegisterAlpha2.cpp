@@ -361,7 +361,7 @@ std::unique_ptr<IMeasure> alpha2_create(const IniConfig& cfg,
 
   const fs::path out_path = measure_ext::resolve_measure_output_path(cfg, section, env, "output", "alpha2.dat");
 
-  const std::int64_t frame_end_eff = resolve_exact_frame_end(corr_spec, env.follow, frame_start, frame_end, env.input_path);
+  const std::int64_t frame_end_eff = resolve_exact_frame_end(corr_spec, env.follow, frame_start, frame_end, env.count_input_frames);
   const int diag_mask = parse_diag_mask(comp_s);
 
   SelectionView sel = get_static_combined_view(*env.selection_provider, frame0, group_ref, topo_group_ref, combine_expr, "alpha2");

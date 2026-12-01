@@ -29,6 +29,8 @@ configure_file(cmake/MeasureRegistry.cpp.in modules/MeasureRegistry.cpp @ONLY)
 
 add_library(pilots_core
   src/LammpsDumpReader.cpp
+  src/PilotsFramesReader.cpp
+  src/TrajectoryReader.cpp
   src/Runner.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/modules/MeasureRegistry.cpp"
   ${module_sources}
@@ -107,8 +109,13 @@ if(BUILD_TESTING)
   add_executable(correlator_time_support tests/correlator_time_support.cpp)
   target_link_libraries(correlator_time_support PRIVATE pilots_core)
   add_test(NAME correlator_time_support COMMAND correlator_time_support)
+  add_executable(registered_reader tests/installed_consumer/registered_reader.cpp)
+  target_link_libraries(registered_reader PRIVATE pilots_core)
+  add_test(NAME registered_reader COMMAND registered_reader "${CMAKE_CURRENT_BINARY_DIR}")
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME frames_adapter COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/frames_adapter.py" "$<TARGET_FILE:pilots>")
     add_test(NAME simple_liquid_coordination COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/simple_liquid.py" "$<TARGET_FILE:pilots>")
     add_test(NAME cylindrical_geometry COMMAND "${Python3_EXECUTABLE}"

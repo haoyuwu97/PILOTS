@@ -17,8 +17,21 @@ Atom groups are defined under ``[groups]``. Example:
 .. code-block:: ini
 
    [groups]
-   backbone = type==1
-   slab = region:slab zmin=0 zmax=10
+   backbone = type:1
+   ions = species:Na,Cl
+   salt_layer = selection_mode:dynamic;species:Na,Cl;region:slab,z,0,10
+
+``species:Na,Cl`` selects atoms labelled Na or Cl by the trajectory's
+type-to-species dictionary. Labels are case-sensitive. A semicolon adds a
+condition: the example above selects ions in the slab and recomputes their
+membership each frame. The same species syntax works directly in a measure's
+``group`` setting. Commas and semicolons are delimiters in this syntax.
+Use a numeric ``type:`` selector for a label containing either delimiter.
+
+The ``pilots_frames_v1`` reader supplies the dictionary. Native LAMMPS dump
+groups can use ``type:1,2`` with the type assignments for their own model.
+Requesting a species name from a source without a dictionary, or requesting
+an undeclared label, gives an error.
 
 Topology groups
 ---------------

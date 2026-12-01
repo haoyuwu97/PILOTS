@@ -86,6 +86,8 @@ def main():
             if actual != args.expect_openmp:
                 raise ValueError(f"Imported target advertises PILOTS_HAS_OPENMP={actual}, "
                                  f"expected {args.expect_openmp}")
+        reader = (build / f"external-reader-{args.config}.txt").read_text().strip()
+        run([reader, root])
         compare_analysis(cli, client, root)
 
 

@@ -27,7 +27,7 @@
 #include "pilots/core/MoleculeIndex.hpp"
 #include "pilots/core/SystemContext.hpp"
 #include "pilots/core/Timestep.hpp"
-#include "pilots/io/LammpsDumpReader.hpp"
+#include "pilots/io/TrajectoryReader.hpp"
 #include "pilots/io/TopologyReaders.hpp"
 #include "pilots/measures/IMeasure.hpp"
 #include "pilots/measures/MeasureRegistry.hpp"
@@ -625,10 +625,7 @@ int Runner::run_impl_(bool validate_only) {
   const fs::path cfg_dir = cfg_.base_dir();
 
   const std::string input_s = cfg_.get_string("general", "input");
-  const double dt = cfg_.get_double("general", "dt");
-  if (!(dt > 0.0) || !std::isfinite(dt)) {
-    throw std::runtime_error("general.dt must be finite and positive");
-  }
+  const std::string input_format = cfg_.get_string("general", "input_format", std::optional<std::string>("lammps"));
 
   const std::string outdir_s = cfg_.get_string("general", "output_dir", std::optional<std::string>("./out"));
   const bool print_profile = cfg_.get_bool("general", "profile", std::optional<bool>(true));
@@ -689,7 +686,24 @@ int Runner::run_impl_(bool validate_only) {
   const auto state_config_hash = wants_checkpoint ? checkpoint_config_hash(cfg_) : 0;
 
   // --- Reader ---
-  LammpsDumpReader reader(input_path.string());
+  auto input_reader = ReaderRegistry::instance().open(input_format, input_path.string());
+  auto& reader = *input_reader;
+  // A declared integration step uses seconds. Untyped inputs require the
+  // original user-supplied general.dt in the caller's simulation time units.
+  const auto& reader_metadata = reader.metadata();
+  const double dt = reader_metadata.step_seconds && !cfg_.has_key("general", "dt")
+      ? *reader_metadata.step_seconds
+      : cfg_.get_double("general", "dt");
+  if (!(dt > 0.0) || !std::isfinite(dt)) {
+    throw std::runtime_error("general.dt must be finite and positive");
+  }
+  if (reader_metadata.step_seconds && dt != *reader_metadata.step_seconds) {
+    throw std::runtime_error("general.dt disagrees with integration step_seconds declared by the trajectory reader");
+  }
+
+  if (wants_checkpoint && !reader.supports_checkpoint()) {
+    throw std::runtime_error("input_format '" + input_format + "' does not support checkpoint/resume");
+  }
   if (wants_checkpoint && !validate_only) reader.enable_prefix_hash();
   reader.set_follow(follow, follow_poll_ms);
   reader.set_allow_header_change(allow_header_change);
@@ -774,6 +788,11 @@ int Runner::run_impl_(bool validate_only) {
   MeasureBuildEnv env;
   env.cfg_dir = cfg_dir;
   env.input_path = input_path;
+  std::optional<std::size_t> counted_frames;
+  env.count_input_frames = [&] {
+    if (!counted_frames) counted_frames = reader.count_frames();
+    return *counted_frames;
+  };
   env.output_dir_general = output_dir_general;
   env.dt = dt;
   env.follow = follow;
@@ -1424,7 +1443,9 @@ int Runner::run_impl_(bool validate_only) {
   idx.pilots_version = PILOTS_VERSION_STR;
   idx.schema_version = output::RESULTS_SCHEMA_VERSION;
   idx.model_scale = model_scale_name(model_scale);
-  idx.dt_unit = "simulation_time";
+  idx.dt_unit = reader_metadata.step_seconds ? "s" : "simulation_time";
+  idx.reader_metadata = reader_metadata;
+  idx.input_format = input_format;
   idx.config_path = cfg_path.string();
   idx.config_hash_fnv1a64_hex = hex_u64(config_hash);
   idx.input_path = input_path.string();

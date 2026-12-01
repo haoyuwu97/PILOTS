@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -134,6 +135,9 @@ struct MeasureBuildEnv {
   // When true, factories should avoid side-effects such as creating directories
   // or opening output files. Used for CLI --validate-config.
   bool dry_run = false;
+
+  // Optional, format-aware count for measures that need a finite frame range.
+  std::function<std::size_t()> count_input_frames;
 };
 
 struct MeasureFactoryEntry {

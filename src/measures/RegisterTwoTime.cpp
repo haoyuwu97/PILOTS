@@ -515,7 +515,7 @@ TwoTimeOptions parse_two_time_options(const IniConfig& cfg,
   TwoTimeOptions opt;
   opt.range.frame_start = cfg.get_int64(section, "frame_start", std::optional<std::int64_t>(0));
   const std::int64_t frame_end_cfg = cfg.get_int64(section, "frame_end", std::optional<std::int64_t>(-1));
-  opt.range.frame_end = resolve_finite_frame_end(env.follow, opt.range.frame_start, frame_end_cfg, env.input_path, type_name);
+  opt.range.frame_end = resolve_finite_frame_end(env.follow, opt.range.frame_start, frame_end_cfg, env.count_input_frames, type_name);
   opt.range.dry_run = env.dry_run;
   opt.waiting_frames_abs = build_waiting_anchor_list(cfg, section, opt.range.frame_start, opt.range.frame_end);
   opt.waiting_window_frames = static_cast<std::size_t>(cfg.get_int64(section, "waiting_window_frames", std::optional<std::int64_t>((mode == TwoTimeMode::CHI4) ? 8 : 1)));

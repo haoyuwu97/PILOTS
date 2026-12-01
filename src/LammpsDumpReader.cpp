@@ -38,11 +38,29 @@ struct NeedMoreData {};
 } // namespace
 
 LammpsDumpReader::LammpsDumpReader(const std::string& path)
-: ifs_(path, std::ios::binary) {
+: path_(path), ifs_(path, std::ios::binary) {
   if (!ifs_) {
     throw die("failed to open file: " + path);
   }
   ifs_.exceptions(std::ios::badbit);
+}
+
+const ReaderMetadata& LammpsDumpReader::metadata() const {
+  // A LAMMPS dump header has no physical unit or parent/model declaration.
+  static const ReaderMetadata metadata;
+  return metadata;
+}
+
+std::size_t LammpsDumpReader::count_frames() const {
+  std::ifstream input(path_);
+  if (!input) throw die("failed to open input for frame count: " + path_);
+  input.exceptions(std::ios::badbit);
+  std::size_t count = 0;
+  std::string line;
+  while (std::getline(input, line)) {
+    if (line.rfind("ITEM: TIMESTEP", 0) == 0) ++count;
+  }
+  return count;
 }
 
 void LammpsDumpReader::set_follow(bool enable, int poll_ms) {
@@ -183,12 +201,17 @@ bool LammpsDumpReader::next(Frame& frame) {
         // Update per-frame presence flags (based on the validated header schema).
         frame.has_type = (col_.type >= 0);
         frame.has_mol  = (col_.mol >= 0);
+        frame.species_labels = nullptr;  // Native dumps carry numeric atom types.
 
-        // Optional core arrays are allocated on-demand (Frame::resize() runs before ATOMS header
-        // parsing on the first frame).
-        if (first_frame_) {
-          frame.ensure_type_storage();
-          frame.ensure_mol_storage();
+        // Callers may pass a fresh Frame on any step. Reuse existing storage
+        // and restore canonical first-frame metadata when switching buffers.
+        const bool needs_identity = frame.extra_schema != &extra_schema_ || frame.id.size() != natoms_ ||
+            (frame.has_type && frame.type.size() != natoms_) || (frame.has_mol && frame.mol.size() != natoms_);
+        frame.resize(natoms_);
+        if (!first_frame_ && needs_identity) {
+          frame.id = ids_first_;
+          frame.type = types_first_;
+          frame.mol = molecules_first_;
         }
 
         // Bind the reader-owned extra schema to the frame and mark present fields for this frame.
@@ -419,6 +442,8 @@ bool LammpsDumpReader::next(Frame& frame) {
 
         if (first_frame_) {
           ids_first_ = std::move(ids_tmp);
+          types_first_ = frame.type;
+          molecules_first_ = frame.mol;
           build_id_map_();
           first_frame_ = false;
         }

@@ -10,11 +10,11 @@
 #include <utility>
 #include <vector>
 
-#include "pilots/core/Frame.hpp"
+#include "pilots/io/TrajectoryReader.hpp"
 
 namespace pilots {
 
-class LammpsDumpReader {
+class LammpsDumpReader : public ITrajectoryReader {
 public:
   // Reader automatically captures ALL per-atom columns present in the dump "ITEM: ATOMS" header.
   // - Core fields (id/type/mol and coordinates) are stored in dedicated Frame arrays.
@@ -26,7 +26,7 @@ public:
 
   // Follow mode: if enabled, next(frame) will block and wait for additional data when reaching EOF.
   // Useful for reading a dump file while LAMMPS is still writing it.
-  void set_follow(bool enable, int poll_ms = 200);
+  void set_follow(bool enable, int poll_ms = 200) override;
 
   // By default, PILOTS requires a stable "ITEM: ATOMS" header across frames.
   // If allow_header_change is enabled, the reader will accept header changes by
@@ -36,39 +36,43 @@ public:
   // fields (type/mol) must remain consistent with the first frame. This avoids
   // ambiguous semantics and prevents crashes when optional core arrays would
   // otherwise appear/disappear mid-run.
-  void set_allow_header_change(bool enable);
+  void set_allow_header_change(bool enable) override;
 
   // Optional cadence in integration steps per saved frame. Set before reading.
   // Without it, irregular but strictly increasing steps are accepted.
-  void set_expected_timestep_stride(std::int64_t stride);
+  void set_expected_timestep_stride(std::int64_t stride) override;
 
   // Optional: stop flag for follow mode. If provided and becomes non-zero, next() will return false.
-  void set_stop_flag(const volatile std::sig_atomic_t* flag);
+  void set_stop_flag(const volatile std::sig_atomic_t* flag) override;
 
   // Read next frame into `frame`. On the first frame, also populates:
   // frame.id, frame.type, frame.mol (canonical ordering = first frame file order)
   // Each later frame must contain the same IDs exactly once, in any row order.
   // Inspect frame data only after next() returns true. An invalid frame throws
   // without advancing tell_offset(). Returns false on EOF or a follow-mode stop.
-  bool next(Frame& frame);
+  bool next(Frame& frame) override;
+
+  const ReaderMetadata& metadata() const override;
+  std::size_t count_frames() const override;
+  bool supports_checkpoint() const override { return true; }
 
   std::size_t natoms() const { return natoms_; }
 
   // P0: checkpoint/resume support.
   // Returns the byte offset (from file begin) immediately after the last successfully read full frame.
-  std::uint64_t tell_offset() const { return last_good_off_; }
+  std::uint64_t tell_offset() const override { return last_good_off_; }
 
   // Optional raw-byte integrity check for append-only inputs. Enable before the first read.
   // The digest covers the bytes up to tell_offset(), even after a partial-frame retry.
-  void enable_prefix_hash();
-  std::uint64_t prefix_hash() const;
+  void enable_prefix_hash() override;
+  std::uint64_t prefix_hash() const override;
   // Replay the prefix once in bounded memory. A missing digest is for migration
   // from old checkpoints whose original input bytes cannot be verified.
   void seek_verified_prefix(std::uint64_t off, std::optional<std::uint64_t> expected_digest);
 
   // Resume with a previously verified timeline from the consumed prefix.
   void seek_verified_prefix(std::uint64_t off, std::optional<std::uint64_t> expected_digest,
-                            std::int64_t first_timestep, std::int64_t last_timestep);
+                            std::int64_t first_timestep, std::int64_t last_timestep) override;
 
   // Seek to a previously stored offset (from tell_offset). This should land on a frame boundary.
   // A seek to a different offset without a timeline starts a new sequence of step checks.
@@ -88,6 +92,7 @@ private:
     bool have_wrapped_with_images() const { return x >= 0 && y >= 0 && z >= 0 && ix >= 0 && iy >= 0 && iz >= 0; }
   };
 
+  std::string path_;
   std::ifstream ifs_;
   bool follow_ = false;
   int poll_ms_ = 200;
@@ -111,6 +116,8 @@ private:
   std::unordered_map<std::int64_t, std::size_t> id2idx_hash_;
 
   std::vector<std::int64_t> ids_first_;
+  std::vector<int> types_first_;
+  std::vector<std::int64_t> molecules_first_;
   std::vector<std::uint8_t> seen_in_frame_;
   ColSpec col_;
 

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <optional>
 #include <numbers>
 #include <span>
@@ -97,24 +98,11 @@ inline int count_diag_dims(int diag_mask) {
   return d;
 }
 
-inline std::size_t count_lammps_frames(const std::string& path) {
-  std::ifstream ifs(path);
-  if (!ifs) {
-    throw std::runtime_error("failed to open input for frame count: " + path);
-  }
-  std::string line;
-  std::size_t n = 0;
-  while (std::getline(ifs, line)) {
-    if (line.rfind("ITEM: TIMESTEP", 0) == 0) ++n;
-  }
-  return n;
-}
-
 inline std::int64_t resolve_exact_frame_end(const CorrelatorSpec& corr,
                                             bool follow,
                                             std::int64_t frame_start,
                                             std::int64_t frame_end,
-                                            const fs::path& input_path) {
+                                            const std::function<std::size_t()>& count_input_frames) {
   if (corr.type != "exact") return frame_end;
   if (follow) {
     throw std::runtime_error(
@@ -122,7 +110,8 @@ inline std::int64_t resolve_exact_frame_end(const CorrelatorSpec& corr,
         "Use correlator=multitau.");
   }
   if (frame_end >= 0) return frame_end;
-  const std::size_t total_frames = count_lammps_frames(input_path.string());
+  if (!count_input_frames) throw std::runtime_error("an explicit frame_end is required without a reader frame count");
+  const std::size_t total_frames = count_input_frames();
   if (total_frames == 0) throw std::runtime_error("input contains 0 frames");
   const std::int64_t eff = static_cast<std::int64_t>(total_frames - 1);
   if (eff < frame_start) {
@@ -693,7 +682,7 @@ inline Vec3 atom_vec3(const Frame& frame, std::size_t i) {
 inline std::int64_t resolve_finite_frame_end(bool follow,
                                              std::int64_t frame_start,
                                              std::int64_t frame_end,
-                                             const fs::path& input_path,
+                                             const std::function<std::size_t()>& count_input_frames,
                                              const std::string& who) {
   if (follow) {
     throw std::runtime_error(who + ": analysis requires a finite frame_end and is not supported in follow mode");
@@ -702,7 +691,8 @@ inline std::int64_t resolve_finite_frame_end(bool follow,
     if (frame_end < frame_start) throw std::runtime_error(who + ": frame_end must be >= frame_start");
     return frame_end;
   }
-  const std::size_t total_frames = count_lammps_frames(input_path.string());
+  if (!count_input_frames) throw std::runtime_error("an explicit frame_end is required without a reader frame count");
+  const std::size_t total_frames = count_input_frames();
   if (total_frames == 0) throw std::runtime_error(who + ": input contains 0 frames");
   const std::int64_t eff = static_cast<std::int64_t>(total_frames - 1);
   if (eff < frame_start) throw std::runtime_error(who + ": effective frame_end < frame_start");

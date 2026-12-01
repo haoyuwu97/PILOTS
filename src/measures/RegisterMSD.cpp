@@ -76,7 +76,7 @@ std::unique_ptr<IMeasure> msd_create(const IniConfig& cfg,
   const fs::path out_path = measure_ext::resolve_measure_output_path(cfg, section, env, "output", "msd.dat");
 
   const std::int64_t frame_end_eff = resolve_exact_frame_end(
-      corr_spec, env.follow, frame_start, frame_end, env.input_path);
+      corr_spec, env.follow, frame_start, frame_end, env.count_input_frames);
 
   const int diag_mask = parse_diag_mask(comp_s);
 

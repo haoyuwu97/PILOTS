@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "pilots/util/AtomicFile.hpp"
+#include "pilots/io/TrajectoryReader.hpp"
 
 namespace pilots::output {
 namespace fs = std::filesystem;
@@ -163,6 +164,8 @@ struct ResultsIndex {
   std::string model_scale = "auto";
   std::string dt_unit = "simulation_time"; // physical unit is user-defined; this denotes simulation time.
 
+  std::string input_format = "lammps";
+  ReaderMetadata reader_metadata;
   std::string config_path;
   std::string config_hash_fnv1a64_hex;
   std::string input_path;
@@ -264,6 +267,27 @@ inline void write_results_json(const fs::path& out_path, const ResultsIndex& idx
     ofs << "  \"run\": {\n";
     ofs << "    \"model_scale\": " << q(idx.model_scale) << ",\n";
     ofs << "    \"dt_unit\": " << q(idx.dt_unit) << ",\n";
+    ofs << "    \"input_format\": " << q(idx.input_format) << ",\n";
+    const auto& metadata = idx.reader_metadata;
+    auto nullable = [&](const std::string& value) { return value.empty() ? std::string("null") : q(value); };
+    ofs << "    \"reader_metadata\": {\n"
+        << "      \"source_length_unit\": " << nullable(metadata.source_length_unit) << ",\n"
+        << "      \"analysis_length_unit\": " << nullable(metadata.analysis_length_unit) << ",\n"
+        << "      \"coordinates\": " << nullable(metadata.coordinates) << ",\n"
+        << "      \"model_id\": " << nullable(metadata.model_id) << ",\n"
+        << "      \"parent_id\": " << nullable(metadata.parent_id) << ",\n"
+        << "      \"protocol_id\": " << nullable(metadata.protocol_id) << ",\n"
+        << "      \"step_seconds\": ";
+    if (metadata.step_seconds) ofs << std::setprecision(17) << *metadata.step_seconds;
+    else ofs << "null";
+    ofs << ",\n      \"species\": {";
+    bool first_species = true;
+    for (const auto& [type, label] : metadata.species) {
+      if (!first_species) ofs << ", ";
+      ofs << q(std::to_string(type)) << ": " << q(label);
+      first_species = false;
+    }
+    ofs << "}\n    },\n";
     ofs << "    \"config_path\": " << q(idx.config_path) << ",\n";
     ofs << "    \"config_hash_fnv1a64\": " << q(idx.config_hash_fnv1a64_hex) << ",\n";
     ofs << "    \"input_path\": " << q(idx.input_path) << ",\n";

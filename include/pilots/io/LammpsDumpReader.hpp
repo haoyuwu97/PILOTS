@@ -41,7 +41,9 @@ public:
 
   // Read next frame into `frame`. On the first frame, also populates:
   // frame.id, frame.type, frame.mol (canonical ordering = first frame file order)
-  // Returns false on EOF.
+  // Each later frame must contain the same IDs exactly once, in any row order.
+  // Inspect frame data only after next() returns true. An invalid frame throws
+  // without advancing tell_offset(). Returns false on EOF or a follow-mode stop.
   bool next(Frame& frame);
 
   std::size_t natoms() const { return natoms_; }
@@ -84,6 +86,7 @@ private:
   std::unordered_map<std::int64_t, std::size_t> id2idx_hash_;
 
   std::vector<std::int64_t> ids_first_;
+  std::vector<std::uint8_t> seen_in_frame_;
   ColSpec col_;
 
   // Extra scalar fields: resolved to a stable field_id in the reader-owned schema.

@@ -109,6 +109,9 @@ bool LammpsDumpReader::next(Frame& frame) {
         std::vector<std::int64_t> ids_tmp;
         if (first_frame_) {
           ids_tmp.resize(natoms_);
+        } else {
+          // Reset on every attempt, including a retry after a partial frame.
+          seen_in_frame_.assign(natoms_, 0);
         }
 
         // Local storage for extra field values for one atom line.
@@ -118,9 +121,12 @@ bool LammpsDumpReader::next(Frame& frame) {
         const int expected_cols = static_cast<int>(extra_slot_by_col_.size());
         for (std::size_t row = 0; row < natoms_; ++row) {
           if (!std::getline(ifs_, atom_line)) {
-      if (follow_ && ifs_.eof()) throw NeedMoreData{};
-      throw die("unexpected EOF while reading atom lines");
-    }
+            if (follow_ && ifs_.eof()) throw NeedMoreData{};
+            throw die("unexpected EOF while reading atom lines");
+          }
+          // An unterminated row in a growing dump can still change, even if its
+          // current last token already parses as an integer (e.g. 1 becoming 12).
+          if (follow_ && ifs_.eof()) throw NeedMoreData{};
 
           const char* p = atom_line.data();
           const char* end = p + atom_line.size();
@@ -286,6 +292,11 @@ bool LammpsDumpReader::next(Frame& frame) {
             }
           } else {
             const std::size_t idx = lookup_idx_(id);
+            if (seen_in_frame_[idx]) {
+              throw die("duplicate atom id " + std::to_string(id) +
+                        " at timestep " + std::to_string(frame.timestep));
+            }
+            seen_in_frame_[idx] = 1;
             frame.xu[idx] = ux;
             frame.yu[idx] = uy;
             frame.zu[idx] = uz;
@@ -663,7 +674,7 @@ void LammpsDumpReader::build_id_map_() {
     if (id > max_id) max_id = id;
   }
 
-  const double sparsity = static_cast<double>(max_id + 1) / static_cast<double>(natoms_);
+  const double sparsity = (static_cast<double>(max_id) + 1.0) / static_cast<double>(natoms_);
   use_dense_map_ = (sparsity <= 10.0) && (max_id <= static_cast<std::int64_t>(std::numeric_limits<int>::max() - 1));
 
   if (use_dense_map_) {

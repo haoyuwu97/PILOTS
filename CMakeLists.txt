@@ -52,6 +52,10 @@ target_link_libraries(pilots PRIVATE pilots_core)
 target_compile_definitions(pilots PRIVATE PILOTS_VERSION_STR="${PROJECT_VERSION}")
 
 enable_testing()
+add_executable(reader_atom_ids tests/reader_atom_ids.cpp)
+target_link_libraries(reader_atom_ids PRIVATE pilots_core)
+add_test(NAME reader_atom_ids COMMAND reader_atom_ids "${CMAKE_CURRENT_BINARY_DIR}")
+
 add_test(
   NAME msd_config_smoke
   COMMAND pilots --config ${CMAKE_CURRENT_SOURCE_DIR}/tests/configs/msd.ini

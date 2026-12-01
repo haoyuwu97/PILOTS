@@ -40,7 +40,7 @@ inline bool parse_int(std::string_view tok, IntT& value) {
   const char* b = tok.data();
   const char* e = tok.data() + tok.size();
   auto res = std::from_chars(b, e, value);
-  return res.ec == std::errc{};
+  return res.ec == std::errc{} && res.ptr == e;
 }
 
 inline bool parse_double(std::string_view tok, double& value) {

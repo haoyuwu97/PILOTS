@@ -582,11 +582,17 @@ public:
     od.x_unit = "distance";
     od.columns = {"bin", "r_center", "mean_weight", "mean_density", "n_frames"};
     md.outputs.push_back(std::move(od));
+    md.params["cell_geometry"] = "orthorhombic";
     return md;
   }
-  void on_start(const Frame& first_frame) override { (void)first_frame; started_ = true; if (!opt_.range.dry_run) flush_partial(); }
+  void on_start(const Frame& first_frame) override {
+    if (frame_in_range(0, opt_.range)) require_orthorhombic(first_frame);
+    started_ = true;
+    if (!opt_.range.dry_run) flush_partial();
+  }
   void on_frame(const Frame& frame, std::size_t frame_index) override {
     if (!frame_in_range(frame_index, opt_.range)) return;
+    require_orthorhombic(frame);
     const auto xu = frame.require_dfield("xu");
     const auto yu = frame.require_dfield("yu");
     const auto zu = frame.require_dfield("zu");
@@ -631,6 +637,13 @@ public:
   }
   void finalize() override { if (!opt_.range.dry_run) flush_partial(); }
 private:
+  static void require_orthorhombic(const Frame& frame) {
+    const auto& box = frame.box;
+    if (box.xy != 0.0 || box.xz != 0.0 || box.yz != 0.0) {
+      throw std::runtime_error("cylindrical_profile requires an orthorhombic cell; nonzero tilt at timestep "
+                               + std::to_string(frame.timestep));
+    }
+  }
   std::string instance_name_, output_path_, sel_name_owned_, anchor_name_owned_;
   SelectionView sel_, anchor_sel_{};
   Options opt_;

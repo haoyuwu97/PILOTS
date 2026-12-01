@@ -16,7 +16,7 @@ Key modules (v1)
 * Components / clusters / percolation primitives
 * Graph shortest paths
 * Graph structural descriptors
-* Contact graph builder (placeholder)
+* Pairwise contact graph with a Euclidean distance cutoff and periodic images (see :doc:`periodic-geometry`)
 * Stats/numerics primitives
 * Mapping/backmapping
 * Polymer classifier

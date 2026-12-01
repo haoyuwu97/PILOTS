@@ -23,6 +23,7 @@ For most users, the shortest path through the manual is:
    config
    groups
    topology
+   periodic-geometry
    mapping
    checkpoint-follow
    results-json

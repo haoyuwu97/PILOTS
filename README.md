@@ -40,6 +40,8 @@ when configuring the consuming project. The package also exports the CLI as
 `PILOTS::pilots`. [C++ installation example](tests/installed_consumer/CMakeLists.txt)
 
 ---
+Try the [simple-liquid coordination example](examples/simple_liquid/README.md) to check a radius cutoff across a tilted periodic boundary against a hand-counted result.
+
 ## Python Wrapper (`pilotsio`)
 
 This repository also ships an optional pure-Python wrapper under `python/`. It provides a small config DSL, a `subprocess` launcher for the `pilots` binary, and a helper for reading `results.json` and text datasets.
@@ -60,7 +62,7 @@ python -m pip install -e "python[pandas]"
 ---
 ## Capabilities (v1)
 
-- **Reader:** LAMMPS text dump (`xu/yu/zu` or `x/y/z + ix/iy/iz`), correct triclinic/PBC unwrapped reconstruction, robust follow mode.
+- **Reader:** LAMMPS text dumps with explicit full periodicity, using unwrapped Cartesian coordinates or wrapped coordinates and image flags. Orthorhombic and restricted triclinic cells are supported. [Periodic geometry and input formats](docs/sphinx/source/periodic-geometry.rst)
 - **Streaming and restart:** Configure periodic output with `flush_every_frames` or `flush_every_seconds`. Checkpoint recovery supports exact MSD on a bounded offline window and multitau MSD in offline or follow mode. [Checkpoint configuration and migration](docs/sphinx/source/checkpoint-follow.rst)
 - **Topology:** optional loading of LAMMPS data `masses/bonds/angles/dihedrals/impropers`, audited in `results.json`.
 - **Selection:** `[groups]` + `[topo_groups]` + boolean combination (`& | !`) with dynamic-selection auditing.

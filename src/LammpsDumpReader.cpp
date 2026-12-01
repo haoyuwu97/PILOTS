@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -17,6 +19,17 @@ namespace {
 
 inline std::runtime_error die(const std::string& msg) {
   return std::runtime_error("LammpsDumpReader: " + msg);
+}
+
+bool parse_finite_coordinate(std::string_view token, double& value) {
+  // std::from_chars omits the optional leading '+' accepted by printf's %g output.
+  if (token.starts_with('+')) {
+    token.remove_prefix(1);
+    if (token.empty() || token.front() == '-') return false;
+  }
+  const char* end = token.data() + token.size();
+  const auto result = std::from_chars(token.data(), end, value);
+  return result.ec == std::errc{} && result.ptr == end && std::isfinite(value);
 }
 
 struct NeedMoreData {};
@@ -271,19 +284,19 @@ bool LammpsDumpReader::next(Frame& frame) {
 
             if (col_.have_unwrapped()) {
               if (col_idx == col_.xu) {
-                if (!parse_double(tok, xu)) {
+                if (!parse_finite_coordinate(tok, xu)) {
                   if (follow_ && ifs_.eof()) throw NeedMoreData{};
                   throw die("failed to parse xu");
                 }
                 have_xu = true;
               } else if (col_idx == col_.yu) {
-                if (!parse_double(tok, yu)) {
+                if (!parse_finite_coordinate(tok, yu)) {
                   if (follow_ && ifs_.eof()) throw NeedMoreData{};
                   throw die("failed to parse yu");
                 }
                 have_yu = true;
               } else if (col_idx == col_.zu) {
-                if (!parse_double(tok, zu)) {
+                if (!parse_finite_coordinate(tok, zu)) {
                   if (follow_ && ifs_.eof()) throw NeedMoreData{};
                   throw die("failed to parse zu");
                 }
@@ -291,19 +304,19 @@ bool LammpsDumpReader::next(Frame& frame) {
               }
             } else {
               if (col_idx == col_.x) {
-                if (!parse_double(tok, x)) {
+                if (!parse_finite_coordinate(tok, x)) {
                   if (follow_ && ifs_.eof()) throw NeedMoreData{};
                   throw die("failed to parse x");
                 }
                 have_x = true;
               } else if (col_idx == col_.y) {
-                if (!parse_double(tok, y)) {
+                if (!parse_finite_coordinate(tok, y)) {
                   if (follow_ && ifs_.eof()) throw NeedMoreData{};
                   throw die("failed to parse y");
                 }
                 have_y = true;
               } else if (col_idx == col_.z) {
-                if (!parse_double(tok, z)) {
+                if (!parse_finite_coordinate(tok, z)) {
                   if (follow_ && ifs_.eof()) throw NeedMoreData{};
                   throw die("failed to parse z");
                 }
@@ -349,6 +362,9 @@ bool LammpsDumpReader::next(Frame& frame) {
           } else {
             auto u = frame.box.unwrap(x, y, z, ix, iy, iz);
             ux = u[0]; uy = u[1]; uz = u[2];
+            if (!std::isfinite(ux) || !std::isfinite(uy) || !std::isfinite(uz)) {
+              throw die("non-finite Cartesian position after applying image flags");
+            }
           }
 
           if (first_frame_) {
@@ -488,6 +504,7 @@ bool LammpsDumpReader::read_header_(Frame& frame) {
     if (follow_ && ifs_.eof()) throw NeedMoreData{};
     throw die("unexpected EOF while reading BOX BOUNDS header");
   }
+  if (follow_ && ifs_.eof()) throw NeedMoreData{};
   if (line.rfind("ITEM: BOX BOUNDS", 0) != 0) {
     throw die("expected 'ITEM: BOX BOUNDS' but got: " + line);
   }
@@ -503,111 +520,57 @@ bool LammpsDumpReader::read_box_(Frame& frame, const std::string& header_line) {
   std::vector<std::string_view> toks;
   split_ws(header_line, toks);
 
-  bool has_xy = false, has_xz = false, has_yz = false;
-  for (auto& t : toks) {
-    if (t == "xy") has_xy = true;
-    if (t == "xz") has_xz = true;
-    if (t == "yz") has_yz = true;
+  if (toks.size() >= 4 && toks[3] == "abc") {
+    throw die("general triclinic BOX BOUNDS (abc origin) are unsupported");
   }
-  const bool triclinic = has_xy || has_xz || has_yz;
-  frame.box.triclinic = triclinic;
+  const bool triclinic = toks.size() == 9 && toks[3] == "xy" &&
+                         toks[4] == "xz" && toks[5] == "yz";
+  if ((toks.size() != 6 && !triclinic) || toks[2] != "BOUNDS") {
+    throw die("expected BOX BOUNDS [xy xz yz] followed by three boundary flags");
+  }
+  // Downstream observables assume periodicity along all three cell vectors.
+  const std::size_t first_flag = triclinic ? 6 : 3;
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    if (toks[first_flag + axis] != "pp") {
+      throw die("only fully periodic BOX BOUNDS (pp pp pp) are supported");
+    }
+  }
 
+  std::array<std::array<double, 3>, 3> bounds{};
+  const std::size_t fields = triclinic ? 3 : 2;
   std::string line;
-  if (!read_line_(line)) { if (follow_ && ifs_.eof()) throw NeedMoreData{}; return false; }
-  {
-    std::vector<std::string_view> v;
-    split_ws(line, v);
-    if ((!triclinic && v.size() < 2) || (triclinic && v.size() < 3)) {
+  for (auto& row : bounds) {
+    if (!read_line_(line)) {
       if (follow_ && ifs_.eof()) throw NeedMoreData{};
-      throw die("BOX BOUNDS line 1 has wrong number of fields");
+      return false;
     }
-    if (!parse_double(v[0], frame.box.xlo) || !parse_double(v[1], frame.box.xhi)) {
-      if (follow_ && ifs_.eof()) throw NeedMoreData{};
-      throw die("failed to parse xlo/xhi");
-    }
-    if (triclinic) {
-      if (!parse_double(v[2], frame.box.xy)) {
-        if (follow_ && ifs_.eof()) throw NeedMoreData{};
-        throw die("failed to parse xy");
+    if (follow_ && ifs_.eof()) throw NeedMoreData{};
+    split_ws(line, toks);
+    if (toks.size() != fields) throw die("wrong field count in BOX BOUNDS row");
+    for (std::size_t col = 0; col < fields; ++col) {
+      if (!parse_finite_coordinate(toks[col], row[col])) {
+        throw die("expected a finite number in BOX BOUNDS row");
       }
-    } else {
-      frame.box.xy = 0.0;
     }
   }
 
-  if (!read_line_(line)) { if (follow_ && ifs_.eof()) throw NeedMoreData{}; return false; }
-  {
-    std::vector<std::string_view> v;
-    split_ws(line, v);
-    if ((!triclinic && v.size() < 2) || (triclinic && v.size() < 3)) {
-      if (follow_ && ifs_.eof()) throw NeedMoreData{};
-      throw die("BOX BOUNDS line 2 has wrong number of fields");
-    }
-    if (!parse_double(v[0], frame.box.ylo) || !parse_double(v[1], frame.box.yhi)) {
-      if (follow_ && ifs_.eof()) throw NeedMoreData{};
-      throw die("failed to parse ylo/yhi");
-    }
-    if (triclinic) {
-      if (!parse_double(v[2], frame.box.xz)) {
-        if (follow_ && ifs_.eof()) throw NeedMoreData{};
-        throw die("failed to parse xz");
-      }
-    } else {
-      frame.box.xz = 0.0;
-    }
-  }
-
-  if (!read_line_(line)) { if (follow_ && ifs_.eof()) throw NeedMoreData{}; return false; }
-  {
-    std::vector<std::string_view> v;
-    split_ws(line, v);
-    if ((!triclinic && v.size() < 2) || (triclinic && v.size() < 3)) {
-      if (follow_ && ifs_.eof()) throw NeedMoreData{};
-      throw die("BOX BOUNDS line 3 has wrong number of fields");
-    }
-    if (!parse_double(v[0], frame.box.zlo) || !parse_double(v[1], frame.box.zhi)) {
-      if (follow_ && ifs_.eof()) throw NeedMoreData{};
-      throw die("failed to parse zlo/zhi");
-    }
-    if (triclinic) {
-      if (!parse_double(v[2], frame.box.yz)) {
-        if (follow_ && ifs_.eof()) throw NeedMoreData{};
-        throw die("failed to parse yz");
-      }
-    } else {
-      frame.box.yz = 0.0;
-    }
-  }
-
-  // For triclinic boxes, LAMMPS writes BOX BOUNDS as the *bounding box* values (xlo_bound/xhi_bound, etc.)
-  // along with tilt factors (xy,xz,yz). To build a consistent H-matrix representation for
-  // fractional wrapping/min-image, we reconstruct the true box origin (xlo,ylo,zlo) and
-  // lengths (Lx,Ly,Lz) from the bounds and tilts.
-  // See LAMMPS triclinic box documentation: xlo_bound = xlo + min(0,xy,xz,xy+xz), etc.
+  Box box;
+  box.triclinic = triclinic;
+  box.xlo = bounds[0][0];  box.xhi = bounds[0][1];
+  box.ylo = bounds[1][0];  box.yhi = bounds[1][1];
+  box.zlo = bounds[2][0];  box.zhi = bounds[2][1];
   if (triclinic) {
-    const double xlo_bound = frame.box.xlo;
-    const double xhi_bound = frame.box.xhi;
-    const double ylo_bound = frame.box.ylo;
-    const double yhi_bound = frame.box.yhi;
-    const double zlo_bound = frame.box.zlo;
-    const double zhi_bound = frame.box.zhi;
-    const double xy = frame.box.xy;
-    const double xz = frame.box.xz;
-    const double yz = frame.box.yz;
-
-    const double min_x = std::min(std::min(0.0, xy), std::min(xz, xy + xz));
-    const double max_x = std::max(std::max(0.0, xy), std::max(xz, xy + xz));
-    const double min_y = std::min(0.0, yz);
-    const double max_y = std::max(0.0, yz);
-
-    frame.box.xlo = xlo_bound - min_x;
-    frame.box.xhi = xhi_bound - max_x;
-    frame.box.ylo = ylo_bound - min_y;
-    frame.box.yhi = yhi_bound - max_y;
-    frame.box.zlo = zlo_bound;
-    frame.box.zhi = zhi_bound;
+    // LAMMPS writes the enclosing axis-aligned bounds of a tilted cell.
+    box.xy = bounds[0][2];
+    box.xz = bounds[1][2];
+    box.yz = bounds[2][2];
+    box.xlo -= std::min({0.0, box.xy, box.xz, box.xy + box.xz});
+    box.xhi -= std::max({0.0, box.xy, box.xz, box.xy + box.xz});
+    box.ylo -= std::min(0.0, box.yz);
+    box.yhi -= std::max(0.0, box.yz);
   }
-
+  box.validate();
+  frame.box = box;
   return true;
 }
 

@@ -1,0 +1,24 @@
+ITEM: TIMESTEP
+0
+ITEM: NUMBER OF ATOMS
+3
+ITEM: BOX BOUNDS xy xz yz pp pp pp
+0 14 4
+0 6 0
+0 8 0
+ITEM: ATOMS id type x y z ix iy iz
+1 1 1 1 1 0 0 0
+2 1 5 3.88 1 0 0 0
+3 1 4 3 5 0 0 0
+ITEM: TIMESTEP
+1
+ITEM: NUMBER OF ATOMS
+3
+ITEM: BOX BOUNDS xy xz yz pp pp pp
+0 14 4
+0 6 0
+0 8 0
+ITEM: ATOMS id type x y z ix iy iz
+3 1 4 3 5 0 0 0
+1 1 1 1 1 0 0 0
+2 1 5 3.3 1 0 0 0

@@ -94,6 +94,7 @@ struct MeasureDescriptor {
   std::size_t n_selected = 0;           // selection size
   std::vector<OutputFileDescriptor> outputs;
   std::map<std::string, std::string> params; // key->string value (JSON as string)
+  bool supports_checkpoint = false;
 };
 
 struct ProfilingEntry {
@@ -193,6 +194,8 @@ struct ResultsIndex {
   double flush_every_seconds = 0.0;
   std::string checkpoint_out;
   std::string resume_from;
+  std::string resume_source_check;
+  bool inherited_unverified_source = false;
   std::uint64_t reader_offset = 0;
 
   std::size_t frames_processed = 0;
@@ -292,9 +295,15 @@ inline void write_results_json(const fs::path& out_path, const ResultsIndex& idx
     ofs << "    \"flush_every_seconds\": " << std::setprecision(17) << idx.flush_every_seconds << ",\n";
     ofs << "    \"checkpoint_out\": " << q(idx.checkpoint_out) << ",\n";
     ofs << "    \"resume_from\": " << q(idx.resume_from) << ",\n";
+    ofs << "    \"resume_source_check\": " << q(idx.resume_source_check) << ",\n";
+    ofs << "    \"inherited_unverified_source\": " << (idx.inherited_unverified_source ? "true" : "false") << ",\n";
     ofs << "    \"reader_offset\": " << idx.reader_offset << ",\n";
 
     ofs << "    \"frames_processed\": " << idx.frames_processed << ",\n";
+    // Old checkpoints lack these accumulators. Identify exactly which suffix is described.
+    ofs << "    \"frame_stats_first_frame_index\": "
+        << idx.frames_processed - (idx.frame_stats ? idx.frame_stats->frames : 0) << ",\n";
+    ofs << "    \"dynamic_selection_audit_scope\": \"current_invocation\",\n";
     ofs << "    \"wall_seconds\": " << std::setprecision(17) << idx.wall_seconds << ",\n";
 
     // M0: Run-level sampling / integrity stats (computed over processed frames).
@@ -461,6 +470,7 @@ inline void write_results_json(const fs::path& out_path, const ResultsIndex& idx
       ofs << "    {\n";
       ofs << "      \"instance\": " << q(md.instance) << ",\n";
       ofs << "      \"type\": " << q(md.type) << ",\n";
+      ofs << "      \"supports_checkpoint\": " << (md.supports_checkpoint ? "true" : "false") << ",\n";
       ofs << "      \"selection\": " << q(md.selection) << ",\n";
       ofs << "      \"n_selected\": " << md.n_selected << ",\n";
       ofs << "      \"params\": {\n";

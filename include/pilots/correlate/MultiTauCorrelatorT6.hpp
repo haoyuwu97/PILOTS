@@ -275,6 +275,9 @@ public:
       if (m_ck != static_cast<std::uint64_t>(L.m)) throw std::runtime_error("MultiTauCorrelatorT6: level.m mismatch in checkpoint");
       if (wp_ck >= static_cast<std::uint64_t>(L.buf.size())) throw std::runtime_error("MultiTauCorrelatorT6: level.write_pos out of range in checkpoint");
       if (filled_ck > static_cast<std::uint64_t>(L.buf.size())) throw std::runtime_error("MultiTauCorrelatorT6: level.filled out of range in checkpoint");
+      if (pending_ck != -1 && (pending_ck < 0 || static_cast<std::size_t>(pending_ck) >= L.buf.size())) {
+        throw std::runtime_error("MultiTauCorrelatorT6: level.pending_idx out of range in checkpoint");
+      }
 
       L.write_pos = static_cast<std::size_t>(wp_ck);
       L.filled = static_cast<std::size_t>(filled_ck);
@@ -478,16 +481,10 @@ private:
   static void read_slot_(util::BinaryReader& r, T6Slot& s) {
     s.timestep = r.read_i64();
     const std::uint64_t n = r.read_u64();
-    if (n > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max())) {
-      throw std::runtime_error("MultiTauCorrelatorT6: slot size overflow in checkpoint");
+    if (n != s.xx.size()) {
+      throw std::runtime_error("MultiTauCorrelatorT6: slot size differs from the initialized selection in checkpoint");
     }
-    const std::size_t nn = static_cast<std::size_t>(n);
-    s.xx.resize(nn);
-    s.yy.resize(nn);
-    s.zz.resize(nn);
-    s.xy.resize(nn);
-    s.xz.resize(nn);
-    s.yz.resize(nn);
+    const std::size_t nn = s.xx.size();
     if (nn > 0) {
       r.read_bytes(s.xx.data(), sizeof(double) * nn);
       r.read_bytes(s.yy.data(), sizeof(double) * nn);

@@ -8,6 +8,8 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <map>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -56,11 +58,35 @@ fs::path resolve_path(const fs::path& base_dir, const std::string& p) {
   return (base_dir / path).lexically_normal();
 }
 
+// Checkpoint file locations are operational. All other parsed settings,
+// including instance names and selection expressions, must match on restart.
+std::uint64_t checkpoint_config_hash(const pilots::IniConfig& cfg) {
+  std::ostringstream bytes;
+  pilots::util::BinaryWriter w(bytes);
+  for (const auto& section : cfg.section_names()) {
+    w.write_string(section);
+    std::map<std::string, std::string> settings(cfg.section(section).begin(), cfg.section(section).end());
+    if (section == "general") {
+      settings.erase("checkpoint_out");
+      settings.erase("resume_from");
+    }
+    w.write_u64(settings.size());
+    for (const auto& [key, value] : settings) {
+      w.write_string(key);
+      w.write_string(value);
+    }
+  }
+  const auto contents = bytes.str();
+  return pilots::fnv1a64_bytes(contents.data(), contents.size());
+}
+
 struct ResumeMeta {
   std::uint64_t config_hash = 0;
   std::string input_path;
   // Hash of mapping spec (K6), to ensure resume uses identical bead definition.
   std::string mapping_spec_hash_hex;
+  std::optional<std::uint64_t> source_prefix_hash;
+  bool inherited_unverified_source = false;
   std::uint64_t reader_offset = 0;
   std::uint64_t frame_idx = 0; // next frame index to process
   double wall_seconds = 0.0;
@@ -208,6 +234,72 @@ struct FrameStatsAcc {
     }
     return out;
   }
+
+  void save(pilots::util::BinaryWriter& w) const {
+    w.write_u64(frames);
+    if (!frames) return;
+    w.write_i64(timestep_first);
+    w.write_i64(timestep_last);
+    w.write_i64(timestep_min);
+    w.write_i64(timestep_max);
+    w.write_u64(natoms_min);
+    w.write_u64(natoms_max);
+    w.write_f64(natoms_mv.mean());
+    w.write_f64(natoms_mv.sum_squared_deviations());
+    const auto& b = first_box;
+    for (double edge : {b.xlo, b.xhi, b.ylo, b.yhi, b.zlo, b.zhi, b.xy, b.xz, b.yz}) {
+      w.write_f64(edge);
+    }
+    w.write_u8(b.triclinic);
+    w.write_u64(box_changes);
+    w.write_f64(delta_mv.mean());
+    w.write_f64(delta_mv.sum_squared_deviations());
+    w.write_u64(delta_counts.size());
+    for (const auto& [stride, count] : delta_counts) {
+      w.write_i64(stride);
+      w.write_u64(count);
+    }
+  }
+
+  void load(pilots::util::BinaryReader& r, std::uint64_t processed) {
+    const auto n = r.read_u64();
+    if (n > processed || n > std::numeric_limits<std::size_t>::max()) {
+      throw std::runtime_error("checkpoint frame_stats frame count exceeds processed frames");
+    }
+    frames = static_cast<std::size_t>(n);
+    if (!frames) return;
+    initialized = have_prev = true;
+    timestep_first = r.read_i64();
+    prev_timestep = timestep_last = r.read_i64();
+    timestep_min = r.read_i64();
+    timestep_max = r.read_i64();
+    natoms_min = r.read_u64();
+    natoms_max = r.read_u64();
+    const double atom_mean = r.read_f64();
+    natoms_mv = pilots::alg::stats::RunningMeanVar::from_moments(frames, atom_mean, r.read_f64());
+    for (double* edge : {&first_box.xlo, &first_box.xhi, &first_box.ylo, &first_box.yhi,
+                         &first_box.zlo, &first_box.zhi, &first_box.xy, &first_box.xz, &first_box.yz}) {
+      *edge = r.read_f64();
+    }
+    box_is_triclinic = first_box.triclinic = r.read_u8() != 0;
+    box_changes = r.read_u64();
+    const double stride_mean = r.read_f64();
+    delta_mv = pilots::alg::stats::RunningMeanVar::from_moments(frames - 1, stride_mean, r.read_f64());
+    const auto bins = r.read_u64();
+    auto remaining = n - 1;
+    if (bins > remaining) throw std::runtime_error("invalid checkpoint stride histogram size");
+    for (std::uint64_t i = 0; i < bins; ++i) {
+      const auto stride = r.read_i64();
+      const auto count = r.read_u64();
+      if (!count || count > remaining || !delta_counts.emplace(stride, count).second) {
+        throw std::runtime_error("invalid checkpoint stride histogram");
+      }
+      remaining -= count;
+      delta_min = i ? std::min(delta_min, stride) : stride;
+      delta_max = i ? std::max(delta_max, stride) : stride;
+    }
+    if (remaining) throw std::runtime_error("incomplete checkpoint stride histogram");
+  }
 };
 
 inline std::string hex_u64(std::uint64_t h) {
@@ -257,23 +349,25 @@ inline pilots::output::FileFingerprint make_fingerprint(const fs::path& p,
 
 ResumeMeta load_checkpoint_into(const fs::path& ckpt_path,
                                std::uint64_t expected_config_hash,
+                               std::uint64_t legacy_raw_config_hash,
                                const fs::path& expected_input_path,
                                const std::string& expected_mapping_spec_hash_hex,
                                const std::vector<std::unique_ptr<pilots::IMeasure>>& measures,
-                               std::vector<pilots::output::MeasureProfiling>& mp) {
+                               std::vector<pilots::output::MeasureProfiling>& mp,
+                               FrameStatsAcc& frame_stats) {
   std::ifstream ifs(ckpt_path, std::ios::binary);
   if (!ifs) throw std::runtime_error("failed to open checkpoint: " + ckpt_path.string());
 
   pilots::util::require_magic(ifs, "PILOTSCHKPT");
   pilots::util::BinaryReader r(ifs);
   const std::uint32_t ver = r.read_u32();
-  if (ver != 1 && ver != 2 && ver != 3) throw std::runtime_error("checkpoint version not supported");
+  if (ver < 1 || ver > 4) throw std::runtime_error("checkpoint version not supported");
 
   (void)r.read_string(); // pilots_version at save (informational)
 
   ResumeMeta meta;
   meta.config_hash = r.read_u64();
-  if (meta.config_hash != expected_config_hash) {
+  if (meta.config_hash != (ver >= 4 ? expected_config_hash : legacy_raw_config_hash)) {
     throw std::runtime_error("checkpoint config_hash mismatch (wrong resume_from or config changed)");
   }
 
@@ -309,6 +403,12 @@ ResumeMeta load_checkpoint_into(const fs::path& ckpt_path,
     }
   }
 
+  if (ver >= 4) {
+    meta.source_prefix_hash = r.read_u64();
+    meta.inherited_unverified_source = r.read_u8() != 0;
+  } else {
+    meta.inherited_unverified_source = true;
+  }
   meta.reader_offset = r.read_u64();
   meta.frame_idx = r.read_u64();
   meta.wall_seconds = r.read_f64();
@@ -347,6 +447,7 @@ ResumeMeta load_checkpoint_into(const fs::path& ckpt_path,
     measures[i]->load_state(ifs);
   }
 
+  if (ver >= 4) frame_stats.load(r, meta.frame_idx);
   pilots::util::require_magic(ifs, "PILOTSEND");
 
   // merge profiling into current mp vector
@@ -365,6 +466,8 @@ void save_checkpoint_from(const fs::path& ckpt_path,
                           std::uint64_t config_hash,
                           const fs::path& input_path,
                           const std::string& mapping_spec_hash_hex,
+                          std::uint64_t source_prefix_hash,
+                          bool inherited_unverified_source,
                           std::uint64_t reader_offset,
                           std::uint64_t frame_idx,
                           double wall_seconds,
@@ -376,16 +479,19 @@ void save_checkpoint_from(const fs::path& ckpt_path,
                           const std::vector<std::string>& topology_loaded_sections,
                           bool topology_derive_mol_from_bonds,
                           const std::vector<std::unique_ptr<pilots::IMeasure>>& measures,
-                          const std::vector<pilots::output::MeasureProfiling>& mp) {
+                          const std::vector<pilots::output::MeasureProfiling>& mp,
+                          const FrameStatsAcc& frame_stats) {
   pilots::util::atomic_write_binary(ckpt_path, [&](std::ostream& os) {
     pilots::util::write_magic(os, "PILOTSCHKPT");
     pilots::util::BinaryWriter w(os);
-    w.write_u32(3);
+    w.write_u32(4);
     w.write_string(PILOTS_VERSION_STR);
 
     w.write_u64(config_hash);
     w.write_string(input_path.string());
     w.write_string(mapping_spec_hash_hex);
+    w.write_u64(source_prefix_hash);
+    w.write_u8(inherited_unverified_source ? 1 : 0);
     w.write_u64(reader_offset);
     w.write_u64(frame_idx);
     w.write_f64(wall_seconds);
@@ -413,6 +519,7 @@ void save_checkpoint_from(const fs::path& ckpt_path,
       measures[i]->save_state(os);
     }
 
+    frame_stats.save(w);
     pilots::util::write_magic(os, "PILOTSEND");
   });
 }
@@ -544,9 +651,12 @@ int Runner::run_impl_(bool validate_only) {
   }
 
   const std::uint64_t config_hash = fnv1a64_file(cfg_path.string());
+  const bool wants_checkpoint = !checkpoint_path.empty() || !resume_from_path.empty();
+  const auto state_config_hash = wants_checkpoint ? checkpoint_config_hash(cfg_) : 0;
 
   // --- Reader ---
   LammpsDumpReader reader(input_path.string());
+  if (wants_checkpoint && !validate_only) reader.enable_prefix_hash();
   reader.set_follow(follow, follow_poll_ms);
   reader.set_allow_header_change(allow_header_change);
   reader.set_stop_flag(&g_stop);
@@ -1140,6 +1250,14 @@ int Runner::run_impl_(bool validate_only) {
   for (const auto& mi : planned) {
     const auto& factory = MeasureRegistry::instance().require(mi.type);
     measures.emplace_back(factory.create(cfg_, mi.section, mi.instance, env, sysctx));
+    if (wants_checkpoint && !measures.back()->supports_checkpoint()) {
+      throw std::runtime_error("measure '" + mi.instance + "' (type='" + mi.type +
+                               "') does not support checkpoint/resume");
+    }
+  }
+
+  if (!resume_from_path.empty() && resume_from_path != checkpoint_path && !fs::exists(resume_from_path)) {
+    throw std::runtime_error("requested resume checkpoint does not exist: " + resume_from_path.string());
   }
 
   for (std::size_t i = 0; i < measures.size(); ++i) {
@@ -1169,11 +1287,14 @@ int Runner::run_impl_(bool validate_only) {
 
   // --- Resume (optional) ---
   bool resumed = false;
+  bool inherited_unverified_source = false;
+  std::string resume_source_check = "not_resumed";
   double wall_base = 0.0;
   std::size_t frame_idx = 0;
+  FrameStatsAcc frame_stats;
 
   if (!resume_from_path.empty() && fs::exists(resume_from_path)) {
-    const ResumeMeta meta = load_checkpoint_into(resume_from_path, config_hash, input_path, mapping_spec_hash_hex, measures, mp);
+    const ResumeMeta meta = load_checkpoint_into(resume_from_path, state_config_hash, config_hash, input_path, mapping_spec_hash_hex, measures, mp, frame_stats);
 
     // If v2+ checkpoint carries topology meta, sanity-check consistency.
     if (!meta.topology_hash_fnv1a64_hex.empty()) {
@@ -1198,7 +1319,15 @@ int Runner::run_impl_(bool validate_only) {
     t_reader += meta.reader_seconds;
     t_group_setup += meta.group_setup_seconds;
 
-    reader.seek_offset(meta.reader_offset);
+    if (meta.frame_idx == 0 || meta.reader_offset < reader.tell_offset()) {
+      throw std::runtime_error("checkpoint does not cover the complete first frame");
+    }
+    {
+      ScopedTimer tt(&t_reader);
+      reader.seek_verified_prefix(meta.reader_offset, meta.source_prefix_hash);
+    }
+    inherited_unverified_source = meta.inherited_unverified_source;
+    resume_source_check = meta.source_prefix_hash ? "matched_consumed_prefix" : "legacy_no_stored_checksum";
     frame_idx = static_cast<std::size_t>(meta.frame_idx);
     resumed = true;
 
@@ -1250,6 +1379,8 @@ int Runner::run_impl_(bool validate_only) {
   idx.flush_every_seconds = flush_every_seconds;
   idx.checkpoint_out = checkpoint_path.empty() ? std::string("") : checkpoint_path.string();
   idx.resume_from = resume_from_path.empty() ? std::string("") : resume_from_path.string();
+  idx.resume_source_check = resume_source_check;
+  idx.inherited_unverified_source = inherited_unverified_source;
 
   // Topology metadata (D1/D2)
   idx.topology_file = topology_file_for_index;
@@ -1296,6 +1427,7 @@ int Runner::run_impl_(bool validate_only) {
   idx.measure_profiling.reserve(measures.size());
   for (std::size_t i = 0; i < measures.size(); ++i) {
     idx.measures.push_back(measures[i]->describe());
+    idx.measures.back().supports_checkpoint = measures[i]->supports_checkpoint();
     idx.measure_profiling.emplace_back(measures[i]->instance_name(), mp[i]);
   }
 
@@ -1324,9 +1456,6 @@ int Runner::run_impl_(bool validate_only) {
     }
     return out;
   };
-
-  // M0: accumulate run-level integrity statistics over processed frames.
-  FrameStatsAcc frame_stats;
 
   auto write_index = [&]() {
     idx.frames_processed = frame_idx;
@@ -1374,7 +1503,11 @@ int Runner::run_impl_(bool validate_only) {
     output::write_results_json(results_json_path, idx);
   };
 
-  // Write an initial index snapshot (useful in resume mode)
+  // Publish the initial or restored tables only after every measure and the
+  // input prefix have been accepted. A follow-mode reader can now tail them.
+  for (const auto& measure : measures) {
+    if (measure->supports_checkpoint()) measure->flush_partial();
+  }
   write_index();
 
   // If not resumed, process the already-read first frame as frame 0.
@@ -1401,9 +1534,11 @@ int Runner::run_impl_(bool validate_only) {
 
     if (!checkpoint_path.empty()) {
       save_checkpoint_from(checkpoint_path,
-                           config_hash,
+                           state_config_hash,
                            input_path,
                            mapping_spec_hash_hex,
+                           reader.prefix_hash(),
+                           inherited_unverified_source,
                            reader.tell_offset(),
                            static_cast<std::uint64_t>(frame_idx),
                            idx.wall_seconds,
@@ -1415,7 +1550,8 @@ int Runner::run_impl_(bool validate_only) {
                            topology_loaded_sections_for_index,
                            topology_derive_mol_from_bonds,
                            measures,
-                           mp);
+                           mp,
+                           frame_stats);
     }
   };
 

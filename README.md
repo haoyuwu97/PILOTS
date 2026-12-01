@@ -2,7 +2,7 @@
 
 ## Overview
 PILOTS is a high-performance, reproducible trajectory-analysis runner for large-scale molecular simulations. The current v1 scope targets **LAMMPS** trajectories (text dump, with optional LAMMPS data topology).
-The core design goal is simple: when a new physical observable is needed, it should usually only require adding a new *measure* implementation. Follow/flush/checkpoint, selection, topology/graph primitives, auditing, and `results.json` indexing are handled by the platform.
+New observables can be added as *measures*. The platform handles the trajectory loop, selection, topology and graph primitives, auditing, and `results.json` indexing. Each measure declares whether it can restore its accumulated state.
 
 ---
 ## Documentation
@@ -54,7 +54,7 @@ python -m pip install -e "python[pandas]"
 ## Capabilities (v1)
 
 - **Reader:** LAMMPS text dump (`xu/yu/zu` or `x/y/z + ix/iy/iz`), correct triclinic/PBC unwrapped reconstruction, robust follow mode.
-- **Engineering loop:** `flush_every_frames/seconds` streaming output plus `checkpoint_out/resume_from` for restartable long jobs.
+- **Streaming and restart:** Configure periodic output with `flush_every_frames` or `flush_every_seconds`. Checkpoint recovery supports exact MSD on a bounded offline window and multitau MSD in offline or follow mode. [Checkpoint configuration and migration](docs/sphinx/source/checkpoint-follow.rst)
 - **Topology:** optional loading of LAMMPS data `masses/bonds/angles/dihedrals/impropers`, audited in `results.json`.
 - **Selection:** `[groups]` + `[topo_groups]` + boolean combination (`& | !`) with dynamic-selection auditing.
 - **Algorithms (K layer):** reusable graph/cluster primitives, shortest paths, descriptors, statistics, mapping/backmapping, polymer classifier.

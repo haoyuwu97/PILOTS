@@ -1,12 +1,14 @@
 #include "pilots/io/LammpsDumpReader.hpp"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <chrono>
 #include <thread>
 
+#include "pilots/util/Hash.hpp"
 #include "pilots/util/Parse.hpp"
 
 namespace pilots {
@@ -22,7 +24,7 @@ struct NeedMoreData {};
 } // namespace
 
 LammpsDumpReader::LammpsDumpReader(const std::string& path)
-: ifs_(path) {
+: ifs_(path, std::ios::binary) {
   if (!ifs_) {
     throw die("failed to open file: " + path);
   }
@@ -42,7 +44,80 @@ void LammpsDumpReader::set_stop_flag(const volatile std::sig_atomic_t* flag) {
   stop_flag_ = flag;
 }
 
+void LammpsDumpReader::enable_prefix_hash() {
+  if (last_good_off_ != 0 || ifs_.tellg() != std::streampos(0)) {
+    throw die("prefix hashing must be enabled before reading");
+  }
+  hash_prefix_ = true;
+  last_good_hash_ = fnv1a64_bytes(nullptr, 0);
+}
+
+std::uint64_t LammpsDumpReader::prefix_hash() const {
+  if (!hash_prefix_) throw die("prefix hashing is disabled");
+  return last_good_hash_;
+}
+
+bool LammpsDumpReader::read_line_(std::string& line) {
+  if (!std::getline(ifs_, line)) return false;
+  if (hash_prefix_) {
+    // Binary mode preserves CR. getline consumes LF unless this was the last
+    // unterminated line; hash precisely the bytes read from the stream.
+    attempt_hash_ = fnv1a64_update(attempt_hash_, line.data(), line.size());
+    if (!ifs_.eof()) attempt_hash_ = fnv1a64_update(attempt_hash_, "\n", 1);
+  }
+  return true;
+}
+
+void LammpsDumpReader::seek_verified_prefix(
+    std::uint64_t off, std::optional<std::uint64_t> expected_digest) {
+  if (!hash_prefix_) throw die("prefix hashing is disabled");
+  std::array<char, 65536> buffer;
+  auto hash = fnv1a64_bytes(nullptr, 0);
+  char last = '\n';
+  try {
+    ifs_.clear();
+    ifs_.seekg(0);
+    if (!ifs_) throw die("cannot rewind for checkpoint input verification");
+    for (auto left = off; left != 0;) {
+      const auto take = std::min<std::uint64_t>(left, buffer.size());
+      ifs_.read(buffer.data(), static_cast<std::streamsize>(take));
+      if (!ifs_) throw die("checkpoint input is shorter than the saved reader offset");
+      hash = fnv1a64_update(hash, buffer.data(), take);
+      last = buffer[take - 1];
+      left -= take;
+    }
+    if (expected_digest && hash != *expected_digest) {
+      throw die("checkpoint input prefix hash mismatch");
+    }
+    // A complete final atom row without LF is legal in a static dump. An
+    // append must delimit that row rather than silently extend its last token.
+    if (last != '\n') {
+      auto next = ifs_.peek();
+      if (next == '\r') {
+        ifs_.get();
+        next = ifs_.peek();
+        if (next != '\n') throw die("checkpoint input has an incomplete CRLF separator");
+        ifs_.seekg(static_cast<std::streamoff>(off));
+      }
+      if (next != std::char_traits<char>::eof() && next != '\n') {
+        throw die("checkpoint input extends an unterminated atom row");
+      }
+      ifs_.clear();
+    }
+  } catch (...) {
+    ifs_.clear();
+    ifs_.seekg(static_cast<std::streamoff>(last_good_off_));
+    throw;
+  }
+  last_good_off_ = off;
+  last_good_hash_ = hash;
+}
+
 void LammpsDumpReader::seek_offset(std::uint64_t off) {
+  if (hash_prefix_) {
+    seek_verified_prefix(off, std::nullopt);
+    return;
+  }
   ifs_.clear();
   ifs_.seekg(static_cast<std::streamoff>(off), std::ios::beg);
   if (!ifs_) {
@@ -54,6 +129,7 @@ void LammpsDumpReader::seek_offset(std::uint64_t off) {
 bool LammpsDumpReader::next(Frame& frame) {
   while (true) {
     const std::streampos pos = ifs_.tellg();
+    attempt_hash_ = last_good_hash_;
     try {
 
         if (!read_header_(frame)) {
@@ -63,7 +139,7 @@ bool LammpsDumpReader::next(Frame& frame) {
 
         // ATOMS header
         std::string line;
-        if (!std::getline(ifs_, line)) {
+        if (!read_line_(line)) {
           if (follow_ && ifs_.eof()) throw NeedMoreData{};
           throw die("unexpected EOF while reading ITEM: ATOMS header");
         }
@@ -120,7 +196,7 @@ bool LammpsDumpReader::next(Frame& frame) {
 
         const int expected_cols = static_cast<int>(extra_slot_by_col_.size());
         for (std::size_t row = 0; row < natoms_; ++row) {
-          if (!std::getline(ifs_, atom_line)) {
+          if (!read_line_(atom_line)) {
             if (follow_ && ifs_.eof()) throw NeedMoreData{};
             throw die("unexpected EOF while reading atom lines");
           }
@@ -323,7 +399,9 @@ bool LammpsDumpReader::next(Frame& frame) {
           off = static_cast<std::streamoff>(ifs_.tellg());
           ifs_.setstate(st);
         }
-        if (off >= 0) last_good_off_ = static_cast<std::uint64_t>(off);
+        if (off < 0) throw die("cannot determine the boundary of the completed frame");
+        last_good_off_ = static_cast<std::uint64_t>(off);
+        last_good_hash_ = attempt_hash_;
 
         return true;
     } catch (const NeedMoreData&) {
@@ -344,8 +422,8 @@ bool LammpsDumpReader::read_header_(Frame& frame) {
   std::string line;
 
   // Strict ITEM sequence: the next non-empty line must be ITEM: TIMESTEP.
-  while (std::getline(ifs_, line)) {
-    if (line.empty()) continue;
+  while (read_line_(line)) {
+    if (line.empty() || line == "\r") continue;
     if (line.rfind("ITEM: TIMESTEP", 0) == 0) break;
     // In follow mode, an incomplete header line at EOF should be treated as incomplete data.
     if (follow_ && ifs_.eof()) throw NeedMoreData{};
@@ -357,7 +435,7 @@ bool LammpsDumpReader::read_header_(Frame& frame) {
   }
 
   // timestep value
-  if (!std::getline(ifs_, line)) {
+  if (!read_line_(line)) {
     if (follow_ && ifs_.eof()) throw NeedMoreData{};
     throw die("unexpected EOF while reading timestep");
   }
@@ -374,14 +452,14 @@ bool LammpsDumpReader::read_header_(Frame& frame) {
   }
 
   // ITEM: NUMBER OF ATOMS
-  if (!std::getline(ifs_, line)) {
+  if (!read_line_(line)) {
     if (follow_ && ifs_.eof()) throw NeedMoreData{};
     throw die("unexpected EOF while reading NUMBER OF ATOMS header");
   }
   if (line.rfind("ITEM: NUMBER OF ATOMS", 0) != 0) {
     throw die("expected 'ITEM: NUMBER OF ATOMS' but got: " + line);
   }
-  if (!std::getline(ifs_, line)) {
+  if (!read_line_(line)) {
     if (follow_ && ifs_.eof()) throw NeedMoreData{};
     throw die("unexpected EOF while reading natoms");
   }
@@ -406,7 +484,7 @@ bool LammpsDumpReader::read_header_(Frame& frame) {
   }
 
   // ITEM: BOX BOUNDS ...
-  if (!std::getline(ifs_, line)) {
+  if (!read_line_(line)) {
     if (follow_ && ifs_.eof()) throw NeedMoreData{};
     throw die("unexpected EOF while reading BOX BOUNDS header");
   }
@@ -435,7 +513,7 @@ bool LammpsDumpReader::read_box_(Frame& frame, const std::string& header_line) {
   frame.box.triclinic = triclinic;
 
   std::string line;
-  if (!std::getline(ifs_, line)) { if (follow_ && ifs_.eof()) throw NeedMoreData{}; return false; }
+  if (!read_line_(line)) { if (follow_ && ifs_.eof()) throw NeedMoreData{}; return false; }
   {
     std::vector<std::string_view> v;
     split_ws(line, v);
@@ -457,7 +535,7 @@ bool LammpsDumpReader::read_box_(Frame& frame, const std::string& header_line) {
     }
   }
 
-  if (!std::getline(ifs_, line)) { if (follow_ && ifs_.eof()) throw NeedMoreData{}; return false; }
+  if (!read_line_(line)) { if (follow_ && ifs_.eof()) throw NeedMoreData{}; return false; }
   {
     std::vector<std::string_view> v;
     split_ws(line, v);
@@ -479,7 +557,7 @@ bool LammpsDumpReader::read_box_(Frame& frame, const std::string& header_line) {
     }
   }
 
-  if (!std::getline(ifs_, line)) { if (follow_ && ifs_.eof()) throw NeedMoreData{}; return false; }
+  if (!read_line_(line)) { if (follow_ && ifs_.eof()) throw NeedMoreData{}; return false; }
   {
     std::vector<std::string_view> v;
     split_ws(line, v);

@@ -55,6 +55,11 @@ enable_testing()
 add_executable(reader_atom_ids tests/reader_atom_ids.cpp)
 target_link_libraries(reader_atom_ids PRIVATE pilots_core)
 add_test(NAME reader_atom_ids COMMAND reader_atom_ids "${CMAKE_CURRENT_BINARY_DIR}")
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME checkpoint_resume COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/checkpoint_resume.py" "$<TARGET_FILE:pilots>")
+endif()
 
 add_test(
   NAME msd_config_smoke

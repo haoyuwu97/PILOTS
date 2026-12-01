@@ -122,6 +122,9 @@ public:
 
   std::string type() const override { return "msd"; }
   std::string instance_name() const override { return instance_name_; }
+  bool supports_checkpoint() const override {
+    return opt_.corr.type == "exact" || opt_.corr.type == "multitau";
+  }
 
   output::MeasureDescriptor describe() const override {
     output::MeasureDescriptor md;
@@ -187,12 +190,6 @@ public:
 
     corr_->start();
     started_ = true;
-
-    // Create an initial output file (header-only) so follow/online mode has something to tail.
-    // In --validate-config mode, avoid any output side-effects.
-    if (!opt_.dry_run) {
-      flush_partial();
-    }
   }
 
   void on_frame(const Frame& frame, std::size_t frame_index) override {
@@ -310,7 +307,11 @@ public:
     const std::int32_t dm = r.read_i32();
     const bool rd = (r.read_u8() != 0);
 
-    if (fs != opt_.frame_start || fe != opt_.frame_end) throw std::runtime_error("MSDMeasure: frame range mismatch in checkpoint");
+    if (fs != opt_.frame_start || fe != opt_.frame_end) {
+      throw std::runtime_error("MSDMeasure: checkpoint frame range differs from the current run. "
+                               "For an appendable input with correlator=exact, set a fixed frame_end "
+                               "before creating the checkpoint.");
+    }
     if (dm != opt_.diag_mask) throw std::runtime_error("MSDMeasure: diag_mask mismatch in checkpoint");
     if (rd != opt_.remove_drift) throw std::runtime_error("MSDMeasure: remove_drift mismatch in checkpoint");
 
@@ -345,9 +346,6 @@ public:
 
     corr_->load_state(is);
     util::require_magic(is, "PILOTSEND");
-
-    // After loading state, ensure the on-disk output is consistent.
-    flush_partial();
   }
 
 private:

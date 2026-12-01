@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <istream>
 #include <ostream>
+#include <stdexcept>
 #include <string>
 
 #include "pilots/core/Frame.hpp"
@@ -51,9 +52,15 @@ public:
   // Optional: write intermediate output that is safe to call multiple times.
   virtual void flush_partial() {}
 
-  // Optional: checkpoint interface (default = stateless).
-  virtual void save_state(std::ostream&) const {}
-  virtual void load_state(std::istream&) {}
+  // Opt in only when both hooks preserve every accumulator and all history
+  // needed by the chosen settings. An undeclared measure can run normally.
+  virtual bool supports_checkpoint() const { return false; }
+  virtual void save_state(std::ostream&) const {
+    throw std::logic_error("checkpoint save is unsupported for measure '" + instance_name() + "'");
+  }
+  virtual void load_state(std::istream&) {
+    throw std::logic_error("checkpoint restore is unsupported for measure '" + instance_name() + "'");
+  }
 
   // Machine-readable descriptor for results indexing (e.g., results.json).
   virtual output::MeasureDescriptor describe() const = 0;

@@ -72,7 +72,6 @@ public:
   }
 
   void on_frame(const Frame& frame, std::size_t frame_index) override {
-    last_frame_ = frame_index;
     const SelectionView sel = sel_.view(frame, frame_index);
     // Example payload: just record selection size over time.
     // Replace with your physics.
@@ -107,26 +106,8 @@ public:
     return mb.build();
   }
 
-  void save_state(std::ostream& os) const override {
-    sdk::StateWriter w(os);
-    sdk::StateHeader h;
-    h.magic = "PILOTSTEMPLATE";
-    h.version = 1;
-    h.measure_type = kType;
-    h.instance = instance_;
-    h.fingerprint = sel_.key();
-    w.begin(h);
-    w.write_u64(static_cast<std::uint64_t>(last_frame_));
-    w.end();
-  }
-
-  void load_state(std::istream& is) override {
-    sdk::StateReader r(is);
-    const auto h = r.begin("PILOTSTEMPLATE", kType, instance_, sel_.key(), 1);
-    (void)h;
-    last_frame_ = static_cast<std::size_t>(r.read_u64());
-    r.end();
-  }
+  // Checkpointing uses the unsupported SDK default. A resumable implementation
+  // must restore all buffered rows and any append cursor before opting in.
 
 private:
   struct Row {
@@ -139,7 +120,6 @@ private:
   sdk::DatasetBuilder dataset_;
   sdk::TextWriter writer_;
 
-  std::size_t last_frame_ = 0;
   std::vector<Row> buffer_;
 };
 

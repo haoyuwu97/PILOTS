@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <csignal>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -52,6 +53,14 @@ public:
   // Returns the byte offset (from file begin) immediately after the last successfully read full frame.
   std::uint64_t tell_offset() const { return last_good_off_; }
 
+  // Optional raw-byte integrity check for append-only inputs. Enable before the first read.
+  // The digest covers the bytes up to tell_offset(), even after a partial-frame retry.
+  void enable_prefix_hash();
+  std::uint64_t prefix_hash() const;
+  // Replay the prefix once in bounded memory. A missing digest is for migration
+  // from old checkpoints whose original input bytes cannot be verified.
+  void seek_verified_prefix(std::uint64_t off, std::optional<std::uint64_t> expected_digest);
+
   // Seek to a previously stored offset (from tell_offset). This should land on a frame boundary.
   void seek_offset(std::uint64_t off);
 
@@ -79,6 +88,9 @@ private:
 
   // Byte offset after the last successfully read full frame.
   std::uint64_t last_good_off_ = 0;
+  bool hash_prefix_ = false;
+  std::uint64_t last_good_hash_ = 0;
+  std::uint64_t attempt_hash_ = 0;
 
   // id -> idx mapping (Level-2 optimization). Dense vector if ids are reasonably dense, else hash.
   bool use_dense_map_ = true;
@@ -107,6 +119,7 @@ private:
   bool first_has_type_ = false;
   bool first_has_mol_ = false;
 
+  bool read_line_(std::string& line);
   bool read_header_(Frame& frame);
   bool read_box_(Frame& frame, const std::string& header_line);
   void parse_atoms_header_(const std::string& atoms_header_line);

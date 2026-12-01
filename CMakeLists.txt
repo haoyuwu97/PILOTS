@@ -104,12 +104,19 @@ if(BUILD_TESTING)
   add_executable(periodic_geometry tests/periodic_geometry.cpp)
   target_link_libraries(periodic_geometry PRIVATE pilots_core)
   add_test(NAME periodic_geometry COMMAND periodic_geometry "${CMAKE_CURRENT_BINARY_DIR}")
+  add_executable(correlator_time_support tests/correlator_time_support.cpp)
+  target_link_libraries(correlator_time_support PRIVATE pilots_core)
+  add_test(NAME correlator_time_support COMMAND correlator_time_support)
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
     add_test(NAME simple_liquid_coordination COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/simple_liquid.py" "$<TARGET_FILE:pilots>")
     add_test(NAME cylindrical_geometry COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cylindrical_geometry.py" "$<TARGET_FILE:pilots>")
+    add_test(NAME nonconducting_polymer_msd COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/nonconducting_polymer.py" "$<TARGET_FILE:pilots>")
+    add_test(NAME trajectory_time_support COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/trajectory_time_support.py" "$<TARGET_FILE:pilots>")
     add_test(NAME checkpoint_resume COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/checkpoint_resume.py" "$<TARGET_FILE:pilots>")
   endif()

@@ -16,6 +16,7 @@
 #include <omp.h>
 #endif
 
+#include "pilots/core/Timestep.hpp"
 #include "pilots/correlate/CorrelationSeries.hpp"
 #include "pilots/correlate/ICorrelatorT6.hpp"
 #include "pilots/correlate/LagAxis.hpp"
@@ -48,11 +49,11 @@ public:
 
   ExactCorrelatorT6(std::size_t nsel, Options opt, PairOp pair)
   : nsel_(nsel), opt_(opt), pair_(std::move(pair)) {
-    if (!(opt_.dt > 0.0)) throw std::runtime_error("ExactCorrelatorT6: dt must be > 0");
+    if (!(opt_.dt > 0.0) || !std::isfinite(opt_.dt)) throw std::runtime_error("ExactCorrelatorT6: dt must be > 0");
     if (nsel_ == 0) throw std::runtime_error("ExactCorrelatorT6: nsel must be > 0");
     if (opt_.window_frames < 2) throw std::runtime_error("ExactCorrelatorT6: window_frames must be >= 2");
     if (opt_.lag_stride < 1) throw std::runtime_error("ExactCorrelatorT6: lag_stride must be >= 1");
-    if (opt_.axis == LagAxis::TimeBin && !(opt_.timebin_width > 0.0)) {
+    if (opt_.axis == LagAxis::TimeBin && (!(opt_.timebin_width > 0.0) || !std::isfinite(opt_.timebin_width))) {
       throw std::runtime_error("ExactCorrelatorT6: timebin_width must be > 0 for lag_axis=timebin");
     }
     if ((opt_.axis == LagAxis::Timestep || opt_.axis == LagAxis::TimeBin) && opt_.lag_stride != 1) {
@@ -93,6 +94,14 @@ public:
     }
 
     const std::size_t cur_idx = nsamples_;
+    if (cur_idx > 0) {
+      checked_timestep_delta(timestep, ring_[cur_idx - 1].timestep);
+      const auto longest = checked_timestep_delta(timestep, ring_.front().timestep);
+      if (!std::isfinite(static_cast<double>(longest) * opt_.dt)) {
+        throw std::runtime_error("ExactCorrelatorT6: physical lag exceeds the floating-point range");
+      }
+      if (opt_.axis == LagAxis::TimeBin) bin_index_(longest);
+    }
     T6Slot& cur = ring_[cur_idx];
     cur.timestep = timestep;
 
@@ -112,25 +121,12 @@ public:
     for (std::size_t lag = opt_.lag_stride; lag <= cur_idx; lag += opt_.lag_stride) {
       const std::size_t org_idx = cur_idx - lag;
       const T6Slot& org = ring_[org_idx];
-      if (org.timestep == std::numeric_limits<std::int64_t>::min()) continue;
-
+      // The preceding checks cover every occupied origin, including INT64_MIN.
       const std::int64_t dtstep_i = cur.timestep - org.timestep;
-      if (dtstep_i <= 0) continue;
 
       const Tensor6 val = pair_(cur, org);
 
-      if (opt_.axis == LagAxis::Frame) {
-        LagStatsT6& st = stats_vec_[lag];
-        update_stats_(st, val, static_cast<double>(dtstep_i));
-      } else if (opt_.axis == LagAxis::Timestep) {
-        LagStatsT6& st = stats_map_[dtstep_i];
-        update_stats_(st, val, static_cast<double>(dtstep_i));
-      } else { // TimeBin
-        const double dt = static_cast<double>(dtstep_i) * opt_.dt;
-        const std::int64_t bin = static_cast<std::int64_t>(std::floor(dt / opt_.timebin_width));
-        LagStatsT6& st = stats_map_[bin];
-        update_stats_(st, val, static_cast<double>(dtstep_i));
-      }
+      update_stats_(stats_at_(lag, dtstep_i), val, dtstep_i);
     }
 
     nsamples_ += 1;
@@ -189,7 +185,7 @@ public:
   void save_state(std::ostream& os) const override {
     util::write_magic(os, "PILOTSEXACTT6");
     util::BinaryWriter w(os);
-    w.write_u32(1);
+    w.write_u32(2);
     w.write_u64(static_cast<std::uint64_t>(nsel_));
 
     w.write_f64(opt_.dt);
@@ -227,15 +223,10 @@ public:
     util::require_magic(is, "PILOTSEXACTT6");
     util::BinaryReader r(is);
     const std::uint32_t ver = r.read_u32();
-    if (ver != 1) throw std::runtime_error("ExactCorrelatorT6: unsupported checkpoint version");
+    if (ver != 1 && ver != 2) throw std::runtime_error("ExactCorrelatorT6: unsupported checkpoint version");
 
     const std::uint64_t nsel_ck = r.read_u64();
     if (nsel_ck != static_cast<std::uint64_t>(nsel_)) throw std::runtime_error("ExactCorrelatorT6: nsel mismatch in checkpoint");
-
-    auto near_eq = [](double a, double b) {
-      const double d = (a > b) ? (a - b) : (b - a);
-      return d <= 1e-12;
-    };
 
     const double dt_ck = r.read_f64();
     const LagAxis axis_ck = static_cast<LagAxis>(r.read_i32());
@@ -246,9 +237,9 @@ public:
     const std::uint64_t minpairs_ck = r.read_u64();
     const bool binmerge_ck = r.read_u8() != 0;
 
-    if (!near_eq(dt_ck, opt_.dt)) throw std::runtime_error("ExactCorrelatorT6: dt mismatch in checkpoint");
+    if (dt_ck != opt_.dt) throw std::runtime_error("ExactCorrelatorT6: dt mismatch in checkpoint");
     if (axis_ck != opt_.axis) throw std::runtime_error("ExactCorrelatorT6: axis mismatch in checkpoint");
-    if (!near_eq(tb_ck, opt_.timebin_width)) throw std::runtime_error("ExactCorrelatorT6: timebin_width mismatch in checkpoint");
+    if (tb_ck != opt_.timebin_width) throw std::runtime_error("ExactCorrelatorT6: timebin_width mismatch in checkpoint");
     if (win_ck != static_cast<std::uint64_t>(opt_.window_frames)) throw std::runtime_error("ExactCorrelatorT6: window_frames mismatch in checkpoint");
     if (stride_ck != static_cast<std::uint64_t>(opt_.lag_stride)) throw std::runtime_error("ExactCorrelatorT6: lag_stride mismatch in checkpoint");
     if (block_ck != static_cast<std::uint64_t>(opt_.block_size)) throw std::runtime_error("ExactCorrelatorT6: block_size mismatch in checkpoint");
@@ -266,6 +257,10 @@ public:
     }
     for (std::size_t i = 0; i < nsamples_; ++i) {
       read_slot_(r, ring_[i]);
+      if (i > 0) {
+        checked_timestep_delta(ring_[i].timestep, ring_[i - 1].timestep);
+        checked_timestep_delta(ring_[i].timestep, ring_.front().timestep);
+      }
     }
 
     // stats_vec
@@ -274,7 +269,7 @@ public:
       throw std::runtime_error("ExactCorrelatorT6: stats_vec size mismatch in checkpoint");
     }
     for (std::size_t i = 0; i < stats_vec_.size(); ++i) {
-      read_lagstats_(r, stats_vec_[i]);
+      read_lagstats_(r, stats_vec_[i], ver);
     }
 
     // stats_map
@@ -284,11 +279,24 @@ public:
     for (std::uint64_t i = 0; i < sm_sz; ++i) {
       const std::int64_t key = r.read_i64();
       LagStatsT6 st;
-      read_lagstats_(r, st);
+      read_lagstats_(r, st, ver);
       stats_map_.emplace(key, st);
     }
 
     util::require_magic(is, "PILOTSEND");
+    if (ver == 1) {
+      // Version 1 serialized every exact sample, but omitted each lag's range.
+      // Its sentinel also dropped a valid INT64_MIN origin from its old sums.
+      if (nsamples_ && ring_.front().timestep == std::numeric_limits<std::int64_t>::min()) {
+        throw std::runtime_error("ExactCorrelatorT6: rebuild legacy checkpoint with INT64_MIN origin");
+      }
+      for (std::size_t i = 1; i < nsamples_; ++i) {
+        for (std::size_t lag = opt_.lag_stride; lag <= i; lag += opt_.lag_stride) {
+          const auto delta = ring_[i].timestep - ring_[i - lag].timestep;
+          record_bounds_(stats_at_(lag, delta), delta);
+        }
+      }
+    }
   }
 
 private:
@@ -302,7 +310,26 @@ private:
   std::vector<LagStatsT6> stats_vec_;
   std::unordered_map<std::int64_t, LagStatsT6> stats_map_;
 
-  void update_stats_(LagStatsT6& st, const Tensor6& val, double dtstep) {
+  std::int64_t bin_index_(std::int64_t delta) const {
+    const double bin = (static_cast<double>(delta) * opt_.dt) / opt_.timebin_width;
+    if (!(bin < std::ldexp(1.0, 63))) {
+      throw std::runtime_error("ExactCorrelatorT6: timebin index exceeds the signed 64-bit range");
+    }
+    return static_cast<std::int64_t>(bin);
+  }
+
+  LagStatsT6& stats_at_(std::size_t lag, std::int64_t delta) {
+    if (opt_.axis == LagAxis::Frame) return stats_vec_[lag];
+    return stats_map_[opt_.axis == LagAxis::Timestep ? delta : bin_index_(delta)];
+  }
+
+  static void record_bounds_(LagStatsT6& st, std::int64_t delta) {
+    st.min_dtimestep = std::min(st.min_dtimestep, delta);
+    st.max_dtimestep = std::max(st.max_dtimestep, delta);
+  }
+
+  void update_stats_(LagStatsT6& st, const Tensor6& val, std::int64_t dtstep) {
+    record_bounds_(st, dtstep);
     for (int c = 0; c < 6; ++c) {
       st.sum_val[static_cast<std::size_t>(c)] += val.v[static_cast<std::size_t>(c)];
     }
@@ -335,6 +362,8 @@ private:
       dst.block_mean_sumsq[static_cast<std::size_t>(c)] += src.block_mean_sumsq[static_cast<std::size_t>(c)];
       // NOTE: we intentionally do not merge partial block_cur_* to avoid cross-bin mixing.
     }
+    dst.min_dtimestep = std::min(dst.min_dtimestep, src.min_dtimestep);
+    dst.max_dtimestep = std::max(dst.max_dtimestep, src.max_dtimestep);
     dst.sum_dtimestep += src.sum_dtimestep;
     dst.count += src.count;
     dst.block_count += src.block_count;
@@ -408,6 +437,8 @@ private:
     out.count_pairs.push_back(st.count);
     out.n_blocks.push_back(nb);
     out.mean_dtimestep.push_back(mean_dtstep);
+    out.min_dtimestep.push_back(st.min_dtimestep);
+    out.max_dtimestep.push_back(st.max_dtimestep);
   }
 
   void write_slot_(util::BinaryWriter& w, const T6Slot& s) const {
@@ -441,9 +472,12 @@ private:
     for (int c = 0; c < 6; ++c) w.write_f64(st.block_mean_sum[static_cast<std::size_t>(c)]);
     for (int c = 0; c < 6; ++c) w.write_f64(st.block_mean_sumsq[static_cast<std::size_t>(c)]);
     w.write_u64(st.block_count);
+    w.write_i64(st.min_dtimestep);
+    w.write_i64(st.max_dtimestep);
   }
 
-  static void read_lagstats_(util::BinaryReader& r, LagStatsT6& st) {
+  static void read_lagstats_(util::BinaryReader& r, LagStatsT6& st, std::uint32_t version) {
+    st = {};
     for (int c = 0; c < 6; ++c) st.sum_val[static_cast<std::size_t>(c)] = r.read_f64();
     st.sum_dtimestep = r.read_f64();
     st.count = r.read_u64();
@@ -452,6 +486,13 @@ private:
     for (int c = 0; c < 6; ++c) st.block_mean_sum[static_cast<std::size_t>(c)] = r.read_f64();
     for (int c = 0; c < 6; ++c) st.block_mean_sumsq[static_cast<std::size_t>(c)] = r.read_f64();
     st.block_count = r.read_u64();
+    if (version == 2) {
+      st.min_dtimestep = r.read_i64();
+      st.max_dtimestep = r.read_i64();
+      if (st.count && (st.min_dtimestep <= 0 || st.min_dtimestep > st.max_dtimestep)) {
+        throw std::runtime_error("ExactCorrelatorT6: invalid timestep range in checkpoint");
+      }
+    }
   }
 };
 

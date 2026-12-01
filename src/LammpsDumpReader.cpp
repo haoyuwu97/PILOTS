@@ -10,6 +10,7 @@
 #include <chrono>
 #include <thread>
 
+#include "pilots/core/Timestep.hpp"
 #include "pilots/util/Hash.hpp"
 #include "pilots/util/Parse.hpp"
 
@@ -51,6 +52,12 @@ void LammpsDumpReader::set_follow(bool enable, int poll_ms) {
 
 void LammpsDumpReader::set_allow_header_change(bool enable) {
   allow_header_change_ = enable;
+}
+
+void LammpsDumpReader::set_expected_timestep_stride(std::int64_t stride) {
+  if (stride <= 0) throw die("expected_timestep_stride must be a positive integer");
+  if (!first_frame_) throw die("set expected_timestep_stride before reading");
+  expected_timestep_stride_ = stride;
 }
 
 void LammpsDumpReader::set_stop_flag(const volatile std::sig_atomic_t* flag) {
@@ -122,8 +129,17 @@ void LammpsDumpReader::seek_verified_prefix(
     ifs_.seekg(static_cast<std::streamoff>(last_good_off_));
     throw;
   }
+  if (off != last_good_off_) timestep_range_.reset();
   last_good_off_ = off;
   last_good_hash_ = hash;
+}
+
+void LammpsDumpReader::seek_verified_prefix(
+    std::uint64_t off, std::optional<std::uint64_t> expected_digest,
+    std::int64_t first_timestep, std::int64_t last_timestep) {
+  if (first_timestep != last_timestep) checked_timestep_delta(last_timestep, first_timestep);
+  seek_verified_prefix(off, expected_digest);
+  timestep_range_.emplace(first_timestep, last_timestep);
 }
 
 void LammpsDumpReader::seek_offset(std::uint64_t off) {
@@ -136,6 +152,7 @@ void LammpsDumpReader::seek_offset(std::uint64_t off) {
   if (!ifs_) {
     throw die("seek_offset failed (offset out of range?)");
   }
+  if (off != last_good_off_) timestep_range_.reset();
   last_good_off_ = off;
 }
 
@@ -416,6 +433,20 @@ bool LammpsDumpReader::next(Frame& frame) {
           ifs_.setstate(st);
         }
         if (off < 0) throw die("cannot determine the boundary of the completed frame");
+        if (timestep_range_) {
+          auto& [first, previous] = *timestep_range_;
+          const auto delta = checked_timestep_delta(frame.timestep, previous);
+          // Nonadjacent lag calculations also use signed integration-step differences.
+          checked_timestep_delta(frame.timestep, first);
+          if (expected_timestep_stride_ && delta != *expected_timestep_stride_) {
+            throw die("expected_timestep_stride " + std::to_string(*expected_timestep_stride_) +
+                      ", observed " + std::to_string(delta) + " between timesteps " +
+                      std::to_string(previous) + " and " + std::to_string(frame.timestep));
+          }
+          previous = frame.timestep;
+        } else {
+          timestep_range_.emplace(frame.timestep, frame.timestep);
+        }
         last_good_off_ = static_cast<std::uint64_t>(off);
         last_good_hash_ = attempt_hash_;
 
@@ -440,9 +471,11 @@ bool LammpsDumpReader::read_header_(Frame& frame) {
   // Strict ITEM sequence: the next non-empty line must be ITEM: TIMESTEP.
   while (read_line_(line)) {
     if (line.empty() || line == "\r") continue;
-    if (line.rfind("ITEM: TIMESTEP", 0) == 0) break;
-    // In follow mode, an incomplete header line at EOF should be treated as incomplete data.
+    // A partial header in follow mode may still grow.
     if (follow_ && ifs_.eof()) throw NeedMoreData{};
+    constexpr std::string_view time_header = "ITEM: TIMESTEP";
+    if (line.starts_with(time_header) &&
+        line.find_first_not_of(" \t\r", time_header.size()) == std::string::npos) break;
     throw die("expected 'ITEM: TIMESTEP' but got: " + line);
   }
 
@@ -458,10 +491,15 @@ bool LammpsDumpReader::read_header_(Frame& frame) {
   {
     std::vector<std::string_view> toks;
     split_ws(line, toks);
-    if (toks.empty()) throw die("empty timestep line");
+    if (follow_ && ifs_.eof()) throw NeedMoreData{};
+    if (toks.size() != 1) throw die("expected one integer timestep");
+    auto token = toks.front();
+    if (token.starts_with('+')) {
+      token.remove_prefix(1);
+      if (token.empty() || token.front() == '-') throw die("failed to parse timestep");
+    }
     std::int64_t ts = 0;
-    if (!parse_int(toks[0], ts)) {
-      if (follow_ && ifs_.eof()) throw NeedMoreData{};
+    if (!parse_int(token, ts)) {
       throw die("failed to parse timestep");
     }
     frame.timestep = ts;

@@ -17,6 +17,7 @@
 #include <omp.h>
 #endif
 
+#include "pilots/core/Timestep.hpp"
 #include "pilots/correlate/CorrelationSeries.hpp"
 #include "pilots/correlate/ICorrelatorT6.hpp"
 #include "pilots/correlate/LagAxis.hpp"
@@ -45,7 +46,7 @@ public:
 
   MultiTauCorrelatorT6(std::size_t nsel, Options opt, PairOp pair, AvgOp avg)
   : nsel_(nsel), opt_(opt), pair_(std::move(pair)), avg_(std::move(avg)) {
-    if (!(opt_.dt > 0.0)) throw std::runtime_error("MultiTauCorrelatorT6: dt must be > 0");
+    if (!(opt_.dt > 0.0) || !std::isfinite(opt_.dt)) throw std::runtime_error("MultiTauCorrelatorT6: dt must be > 0");
     if (nsel_ == 0) throw std::runtime_error("MultiTauCorrelatorT6: nsel must be > 0");
     if (opt_.channels < 2 || (opt_.channels % 2) != 0) throw std::runtime_error("MultiTauCorrelatorT6: channels must be an even integer >= 2");
     if (opt_.levels < 1) throw std::runtime_error("MultiTauCorrelatorT6: levels must be >= 1");
@@ -86,6 +87,20 @@ public:
     }
 
     Level& L0 = levels_[0];
+    if (L0.filled) {
+      const auto last = (L0.write_pos + L0.buf.size() - 1) % L0.buf.size();
+      checked_timestep_delta(timestep, L0.buf[last].timestep);
+      // Check the oldest retained sample on each level before mutating any
+      // buffers. This also bounds differences of ordered coarse timestamps.
+      for (const Level& level : levels_) {
+        if (!level.filled) continue;
+        const auto oldest = (level.write_pos + level.buf.size() - level.filled) % level.buf.size();
+        const auto span = checked_timestep_delta(timestep, level.buf[oldest].timestep);
+        if (!std::isfinite(static_cast<double>(span) * opt_.dt)) {
+          throw std::runtime_error("MultiTauCorrelatorT6: physical lag exceeds the floating-point range");
+        }
+      }
+    }
     const std::size_t cur_idx = L0.write_pos;
     T6Slot& cur = L0.buf[cur_idx];
     cur.timestep = timestep;
@@ -167,7 +182,7 @@ public:
   void save_state(std::ostream& os) const override {
     util::write_magic(os, "PILOTSMULTITAUT6");
     util::BinaryWriter w(os);
-    w.write_u32(1);
+    w.write_u32(2);
     w.write_u64(static_cast<std::uint64_t>(nsel_));
 
     w.write_f64(opt_.dt);
@@ -217,22 +232,17 @@ public:
     util::require_magic(is, "PILOTSMULTITAUT6");
     util::BinaryReader r(is);
     const std::uint32_t ver = r.read_u32();
-    if (ver != 1) throw std::runtime_error("MultiTauCorrelatorT6: unsupported checkpoint version");
+    if (ver != 1 && ver != 2) throw std::runtime_error("MultiTauCorrelatorT6: unsupported checkpoint version");
 
     const std::uint64_t nsel_ck = r.read_u64();
     if (nsel_ck != static_cast<std::uint64_t>(nsel_)) throw std::runtime_error("MultiTauCorrelatorT6: nsel mismatch in checkpoint");
-
-    auto near_eq = [](double a, double b) {
-      const double d = (a > b) ? (a - b) : (b - a);
-      return d <= 1e-12;
-    };
 
     const double dt_ck = r.read_f64();
     const std::uint64_t ch_ck = r.read_u64();
     const std::uint64_t lv_ck = r.read_u64();
     const std::uint64_t bs_ck = r.read_u64();
 
-    if (!near_eq(dt_ck, opt_.dt)) throw std::runtime_error("MultiTauCorrelatorT6: dt mismatch in checkpoint");
+    if (dt_ck != opt_.dt) throw std::runtime_error("MultiTauCorrelatorT6: dt mismatch in checkpoint");
     if (ch_ck != static_cast<std::uint64_t>(opt_.channels)) throw std::runtime_error("MultiTauCorrelatorT6: channels mismatch in checkpoint");
     if (lv_ck != static_cast<std::uint64_t>(opt_.levels)) throw std::runtime_error("MultiTauCorrelatorT6: levels mismatch in checkpoint");
     if (bs_ck != static_cast<std::uint64_t>(opt_.block_size)) throw std::runtime_error("MultiTauCorrelatorT6: block_size mismatch in checkpoint");
@@ -291,6 +301,23 @@ public:
       read_slot_(r, L.tmp_avg);
     }
 
+    // Level 0 sees every original sample, so a valid ordered stream has one
+    // fewer lag-1 pair than samples. Version 1 could drop a genuine INT64_MIN
+    // origin. The ring position detects its missing pair even after eviction.
+    const auto& raw = levels_.front();
+    if (raw.filled) {
+      const auto n_pairs = count_[lag2idx_.at(1)];
+      const auto slots = raw.buf.size();
+      if ((n_pairs % slots + 1) % slots != raw.write_pos ||
+          (raw.filled < slots && n_pairs != raw.filled - 1)) {
+        throw std::runtime_error("MultiTauCorrelatorT6: incomplete lag-1 history in checkpoint");
+      }
+      const auto oldest = (raw.write_pos + slots - raw.filled) % slots;
+      for (std::size_t i = 1; i < raw.filled; ++i) {
+        checked_timestep_delta(raw.buf[(oldest + i) % slots].timestep,
+                               raw.buf[(oldest + i - 1) % slots].timestep);
+      }
+    }
     util::require_magic(is, "PILOTSEND");
   }
 
@@ -415,15 +442,13 @@ private:
       if (L.filled <= d) continue;
       const std::size_t org_idx = (static_cast<std::size_t>(cur_idx) + (m + 1) - d) % (m + 1);
       const T6Slot& org = L.buf[org_idx];
-      if (org.timestep == std::numeric_limits<std::int64_t>::min()) continue;
 
       const std::size_t lag_frames = d * (std::size_t(1) << lev);
       auto it = lag2idx_.find(lag_frames);
       if (it == lag2idx_.end()) continue;
       const std::size_t k = it->second;
 
-      const double dtstep = static_cast<double>(cur.timestep - org.timestep);
-      if (dtstep <= 0.0) continue;
+      const double dtstep = static_cast<double>(checked_timestep_delta(cur.timestep, org.timestep));
       const Tensor6 val = pair_(cur, org);
       update_stats_(k, val, dtstep);
     }

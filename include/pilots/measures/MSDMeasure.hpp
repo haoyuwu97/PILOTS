@@ -146,6 +146,9 @@ public:
       od.x_unit = "simulation_time";
     }
     od.columns = {"lag", "time", "msd", "count_pairs", "sem", "n_blocks", "mean_dtimestep"};
+    if (opt_.corr.type == "exact") {
+      od.columns.insert(od.columns.end(), {"min_dtimestep", "max_dtimestep"});
+    }
     md.outputs.push_back(std::move(od));
 
     auto dstr = [](double v) {
@@ -297,11 +300,6 @@ public:
     const std::uint32_t ver = r.read_u32();
     if (ver != 1) throw std::runtime_error("MSDMeasure: unsupported checkpoint version");
 
-    auto near_eq = [](double a, double b) {
-      const double d = (a > b) ? (a - b) : (b - a);
-      return d <= 1e-12;
-    };
-
     const std::int64_t fs = r.read_i64();
     const std::int64_t fe = r.read_i64();
     const std::int32_t dm = r.read_i32();
@@ -328,8 +326,8 @@ public:
 
     if (ct != opt_.corr.type) throw std::runtime_error("MSDMeasure: correlator type mismatch in checkpoint");
     if (ax != opt_.corr.axis) throw std::runtime_error("MSDMeasure: lag_axis mismatch in checkpoint");
-    if (!near_eq(dt, opt_.corr.dt)) throw std::runtime_error("MSDMeasure: dt mismatch in checkpoint");
-    if (!near_eq(tb, opt_.corr.timebin_width)) throw std::runtime_error("MSDMeasure: timebin_width mismatch in checkpoint");
+    if (dt != opt_.corr.dt) throw std::runtime_error("MSDMeasure: dt mismatch in checkpoint");
+    if (tb != opt_.corr.timebin_width) throw std::runtime_error("MSDMeasure: timebin_width mismatch in checkpoint");
     if (mp != opt_.corr.min_pairs_per_bin) throw std::runtime_error("MSDMeasure: min_pairs_per_bin mismatch in checkpoint");
     if (bm != opt_.corr.bin_merge) throw std::runtime_error("MSDMeasure: bin_merge mismatch in checkpoint");
     if (ls != static_cast<std::uint64_t>(opt_.corr.lag_stride)) throw std::runtime_error("MSDMeasure: lag_stride mismatch in checkpoint");
@@ -383,7 +381,9 @@ private:
       ofs << "# multitau_channels: " << opt_.corr.mt_channels << ", levels: " << opt_.corr.mt_levels << "\n";
     }
     ofs << "# block_size: " << opt_.corr.block_size << " (0 disables SEM)\n";
-    ofs << "# columns: lag  time  msd  count_pairs  sem  n_blocks  mean_dtimestep\n";
+    ofs << "# columns: lag  time  msd  count_pairs  sem  n_blocks  mean_dtimestep";
+    if (opt_.corr.type == "exact") ofs << "  min_dtimestep  max_dtimestep";
+    ofs << "\n";
   }
 
   static void write_series_(std::ostream& ofs, const CorrelationSeriesT6& series) {
@@ -395,8 +395,11 @@ private:
           << series.count_pairs[i] << " "
           << std::setprecision(17) << series.sem_xx[i] << " "
           << series.n_blocks[i] << " "
-          << std::setprecision(17) << series.mean_dtimestep[i]
-          << "\n";
+          << std::setprecision(17) << series.mean_dtimestep[i];
+      if (!series.min_dtimestep.empty()) {
+        ofs << " " << series.min_dtimestep[i] << " " << series.max_dtimestep[i];
+      }
+      ofs << "\n";
     }
   }
 };

@@ -17,6 +17,7 @@ def check_archives(root):
     historical = PilotsResults(copied)
     assert historical.dataset_path("msd") == copied / "msd_all.dat"
     assert historical.load_dataset_table("msd")[0][2] == 0.4375
+    assert "min_dtimestep" not in historical.dataset_columns("msd")
 
     # Older CLI versions also record paths prefixed with a *relative* output_dir.
     # Keep the nested path including its name on either producer OS.
@@ -49,7 +50,7 @@ def check_installed_cli(cli, root):
             lines[i + 1] = str(600 * int(lines[i + 1]))
     dump = root / "sample.dump"
     dump.write_text("\n".join(lines) + "\n")
-    config = PilotsConfig().general(dt=2e-15).group("all", "type:*")
+    config = PilotsConfig().general(dt=2e-15, expected_timestep_stride=600).group("all", "type:*")
     config.measure("msd", type="msd", group="all", correlator="exact",
                    remove_drift=True, drift_group="all", block_size=2)
     results = run(config, dump=dump, output_dir="generated", pilots_bin=cli,
@@ -60,6 +61,7 @@ def check_installed_cli(cli, root):
     columns = results.dataset_columns("msd")
     for i, row in enumerate(expected, 1):
         assert math.isclose(row[columns.index("time")], i * 1.2e-12, rel_tol=1e-12)
+        assert row[columns.index("min_dtimestep")] == row[columns.index("max_dtimestep")] == i * 600
     assert [row[columns.index("msd")] for row in expected] == [0.4375, 1.375]
 
     moved = root / "relocated"

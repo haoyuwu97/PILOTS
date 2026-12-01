@@ -35,7 +35,8 @@ Run-level frame stats
 ~~~~~~~~~~~~~~~~~~~~~
 
 ``run.frame_stats`` is computed over frames that were actually processed by the
-Runner (i.e. after ``resume_from``, it refers to the resumed segment).
+Runner, including accepted frames from the restored prefix. See
+:doc:`checkpoint-follow` for the source verification performed during migration.
 
 Fields:
 

@@ -68,6 +68,11 @@ struct CorrelationSeriesT6 {
   std::vector<std::uint64_t> count_pairs;
   std::vector<std::uint64_t> n_blocks;
   std::vector<double> mean_dtimestep;
+
+  // Exact correlators expose the integration-step range of actual frame pairs.
+  // Multi-tau samples are block averages and leave these two fields empty.
+  std::vector<std::int64_t> min_dtimestep;
+  std::vector<std::int64_t> max_dtimestep;
 };
 
 } // namespace pilots

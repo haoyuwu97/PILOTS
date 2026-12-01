@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace pilots {
@@ -51,6 +52,8 @@ struct T6Slot {
 struct LagStatsT6 {
   std::array<double, 6> sum_val{0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
   double sum_dtimestep = 0.0;
+  std::int64_t min_dtimestep = std::numeric_limits<std::int64_t>::max();
+  std::int64_t max_dtimestep = 0;
   std::uint64_t count = 0;
 
   // Block statistics (block means over pairs)

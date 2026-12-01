@@ -24,6 +24,7 @@ For most users, the shortest path through the manual is:
    groups
    topology
    periodic-geometry
+   trajectory-time
    mapping
    checkpoint-follow
    results-json

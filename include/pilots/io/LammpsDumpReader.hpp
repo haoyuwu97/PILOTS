@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "pilots/core/Frame.hpp"
@@ -37,6 +38,10 @@ public:
   // otherwise appear/disappear mid-run.
   void set_allow_header_change(bool enable);
 
+  // Optional cadence in integration steps per saved frame. Set before reading.
+  // Without it, irregular but strictly increasing steps are accepted.
+  void set_expected_timestep_stride(std::int64_t stride);
+
   // Optional: stop flag for follow mode. If provided and becomes non-zero, next() will return false.
   void set_stop_flag(const volatile std::sig_atomic_t* flag);
 
@@ -61,7 +66,12 @@ public:
   // from old checkpoints whose original input bytes cannot be verified.
   void seek_verified_prefix(std::uint64_t off, std::optional<std::uint64_t> expected_digest);
 
+  // Resume with a previously verified timeline from the consumed prefix.
+  void seek_verified_prefix(std::uint64_t off, std::optional<std::uint64_t> expected_digest,
+                            std::int64_t first_timestep, std::int64_t last_timestep);
+
   // Seek to a previously stored offset (from tell_offset). This should land on a frame boundary.
+  // A seek to a different offset without a timeline starts a new sequence of step checks.
   void seek_offset(std::uint64_t off);
 
 private:
@@ -88,6 +98,9 @@ private:
 
   // Byte offset after the last successfully read full frame.
   std::uint64_t last_good_off_ = 0;
+  // First and latest completed step in the current contiguous read.
+  std::optional<std::pair<std::int64_t, std::int64_t>> timestep_range_;
+  std::optional<std::int64_t> expected_timestep_stride_;
   bool hash_prefix_ = false;
   std::uint64_t last_good_hash_ = 0;
   std::uint64_t attempt_hash_ = 0;

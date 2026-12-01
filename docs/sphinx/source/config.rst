@@ -26,7 +26,15 @@ A typical layout is:
    Path to the LAMMPS text dump file.
 
 ``dt``
-   Time step in simulation units. Used to convert frame lags into physical time.
+   Duration of one integrator timestep. A separation of 600 integration steps
+   at 2 fs per step is 1.2 ps. Set ``dt = 2e-15`` for output in seconds.
+
+``expected_timestep_stride``
+   Optional positive integer. Set this to the number of integration steps
+   between adjacent records when the exported trajectory has a known uniform
+   save interval. PILOTS checks the actual step IDs against it. For an
+   intentionally irregular selection, omit this key. Step IDs must still
+   increase throughout the input. See :doc:`trajectory-time`.
 
 ``output_dir``
    Directory for text outputs, ``results.json``, and checkpoints.

@@ -56,10 +56,10 @@ file length and can change when frames are appended. For a continuously
 growing dump with ``follow=true``, use ``multitau``. Exact MSD is unavailable
 in follow mode. The FFT correlator is unimplemented.
 
-Version 4 and migration
+Version 5 and migration
 -----------------------
 
-A v4 checkpoint records a running checksum through the last complete frame.
+A v4 or v5 checkpoint records a running checksum through the last complete frame.
 On restart the reader rereads that prefix once and verifies it before
 consuming appended frames. Truncation or an edit inside the prefix raises an
 error. Keep the same input path, topology and mapping. Of the parsed INI
@@ -75,8 +75,17 @@ and ``run.inherited_unverified_source`` remains true in subsequent checkpoints.
 A later restart can verify the bytes seen at migration. Checking that these
 match the original input requires an independent source fingerprint.
 
-For a run started with v4, ``run.frame_stats`` includes the frames on both
-sides of a restart. After migration, its coverage begins at the zero-based
-``run.frame_stats_first_frame_index`` even though ``run.frames_processed``
-includes the earlier frames. Dynamic-selection audits describe only the
-current invocation, as recorded in ``run.dynamic_selection_audit_scope``.
+Version 5 also records that the writer checked the time order of complete frames.
+The current reader accepts valid older histories. If an older checkpoint has
+a missing or partial frame audit, migration reads the prefix to reconstruct
+its timeline and run-level statistics. The original sampling and source
+verification limits still apply. A legacy checkpoint whose timeline starts
+at the minimum signed 64-bit step must be rebuilt from its source. Older
+correlators used that step as an empty-buffer marker. An old exact-correlator
+checkpoint reconstructs lag-duration bounds once from its saved sequence of
+steps. Allow time proportional to its original number of contributing pairs.
+
+Once the prefix is accepted, ``run.frame_stats`` includes both sides of the
+restart. Dynamic-selection audits describe the current invocation, as recorded
+in ``run.dynamic_selection_audit_scope``. A new checkpoint requires a reader
+that supports v5. Keep the original checkpoint during migration.

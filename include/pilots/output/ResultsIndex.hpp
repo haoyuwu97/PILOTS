@@ -174,6 +174,7 @@ struct ResultsIndex {
   std::string output_dir;
 
   double dt = 0.0;
+  std::optional<std::int64_t> expected_timestep_stride;
   int threads = 1;
   bool follow = false;
 
@@ -288,6 +289,8 @@ inline void write_results_json(const fs::path& out_path, const ResultsIndex& idx
     ofs << "    \"output_dir\": " << q(idx.output_dir) << ",\n";
 
     ofs << "    \"dt\": " << std::setprecision(17) << idx.dt << ",\n";
+    ofs << "    \"expected_timestep_stride\": "
+        << (idx.expected_timestep_stride ? std::to_string(*idx.expected_timestep_stride) : "null") << ",\n";
     ofs << "    \"threads\": " << idx.threads << ",\n";
     ofs << "    \"follow\": " << (idx.follow ? "true" : "false") << ",\n";
 

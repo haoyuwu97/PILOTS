@@ -1,0 +1,52 @@
+ITEM: TIMESTEP
+0
+ITEM: NUMBER OF ATOMS
+4
+ITEM: BOX BOUNDS pp pp pp
+0 10
+0 10
+0 10
+ITEM: ATOMS id mol type x y z ix iy iz
+1 1 1 7 2 2 0 0 0
+2 1 1 8 2 2 0 0 0
+3 1 1 9 2 2 0 0 0
+4 2 1 4 7 4 0 0 0
+ITEM: TIMESTEP
+1
+ITEM: NUMBER OF ATOMS
+4
+ITEM: BOX BOUNDS pp pp pp
+0 10
+0 10
+0 10
+ITEM: ATOMS id mol type x y z ix iy iz
+3 1 1 0 2 2 1 0 0
+4 2 1 4 7 4 0 0 0
+1 1 1 8 2 2 0 0 0
+2 1 1 9 2 2 0 0 0
+ITEM: TIMESTEP
+3
+ITEM: NUMBER OF ATOMS
+4
+ITEM: BOX BOUNDS pp pp pp
+0 10
+0 10
+0 10
+ITEM: ATOMS id mol type x y z ix iy iz
+4 2 1 4 7 4 0 0 0
+3 1 1 2 2 2 1 0 0
+2 1 1 1 2 2 1 0 0
+1 1 1 0 2 2 1 0 0
+ITEM: TIMESTEP
+6
+ITEM: NUMBER OF ATOMS
+4
+ITEM: BOX BOUNDS pp pp pp
+0 10
+0 10
+0 10
+ITEM: ATOMS id mol type x y z ix iy iz
+2 1 1 4 2 2 1 0 0
+1 1 1 3 2 2 1 0 0
+4 2 1 4 7 4 0 0 0
+3 1 1 5 2 2 1 0 0

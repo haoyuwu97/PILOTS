@@ -32,7 +32,7 @@ cmake --install build --prefix "$PWD/install"
 **Useful CLI helpers**
 
 - `--list-measures` prints the registered measure types.
-- `--validate-config` parses and validates a configuration without processing the trajectory.
+- `--validate-config` checks the configuration and first frame. Run the analysis to validate subsequent frames.
 
 External C++20 projects can use `find_package(PILOTS 0.2 CONFIG REQUIRED)`
 and link `PILOTS::core`. Pass the installation prefix in `CMAKE_PREFIX_PATH`
@@ -41,6 +41,8 @@ when configuring the consuming project. The package also exports the CLI as
 
 ---
 Try the [simple-liquid coordination example](examples/simple_liquid/README.md) to check a radius cutoff across a tilted periodic boundary against a hand-counted result.
+
+The [nonconducting-polymer MSD example](examples/nonconducting_polymer/README.md) shows how irregularly spaced frames contribute to displacement estimates at different physical lags. [Trajectory time and lag support](docs/sphinx/source/trajectory-time.rst)
 
 ## Python Wrapper (`pilotsio`)
 

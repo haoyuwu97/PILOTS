@@ -1,6 +1,7 @@
 #include "pilots/app/Runner.hpp"
 
 #include <cctype>
+#include <cmath>
 #include <chrono>
 #include <algorithm>
 #include <csignal>
@@ -25,6 +26,7 @@
 
 #include "pilots/core/MoleculeIndex.hpp"
 #include "pilots/core/SystemContext.hpp"
+#include "pilots/core/Timestep.hpp"
 #include "pilots/io/LammpsDumpReader.hpp"
 #include "pilots/io/TopologyReaders.hpp"
 #include "pilots/measures/IMeasure.hpp"
@@ -81,6 +83,7 @@ std::uint64_t checkpoint_config_hash(const pilots::IniConfig& cfg) {
 }
 
 struct ResumeMeta {
+  std::uint32_t version = 0;
   std::uint64_t config_hash = 0;
   std::string input_path;
   // Hash of mapping spec (K6), to ensure resume uses identical bead definition.
@@ -235,6 +238,30 @@ struct FrameStatsAcc {
     return out;
   }
 
+  // Older writers recorded bad input without rejecting it. Reuse the saved
+  // timeline only if all recorded intervals are positive and sum to its span.
+  void verify_timeline(std::int64_t source_first,
+                       std::optional<std::int64_t> expected_stride) const {
+    if (timestep_first != source_first || timestep_min != timestep_first || timestep_max != timestep_last) {
+      throw std::runtime_error("checkpoint timeline disagrees with the first step or recorded step range");
+    }
+    auto remaining = frames > 1 ? pilots::checked_timestep_delta(timestep_last, timestep_first) : 0;
+    if (frames == 1 && timestep_first != timestep_last) {
+      throw std::runtime_error("checkpoint single-frame time range is inconsistent");
+    }
+    for (const auto& [stride, count] : delta_counts) {
+      if (stride <= 0) throw std::runtime_error("checkpoint timesteps must be strictly increasing");
+      if (expected_stride && stride != *expected_stride) {
+        throw std::runtime_error("checkpoint history violates expected_timestep_stride");
+      }
+      if (count > static_cast<std::uint64_t>(remaining / stride)) {
+        throw std::runtime_error("checkpoint stride counts exceed the recorded timestep span");
+      }
+      remaining -= static_cast<std::int64_t>(count) * stride;
+    }
+    if (remaining != 0) throw std::runtime_error("checkpoint stride counts do not cover the timestep span");
+  }
+
   void save(pilots::util::BinaryWriter& w) const {
     w.write_u64(frames);
     if (!frames) return;
@@ -361,11 +388,12 @@ ResumeMeta load_checkpoint_into(const fs::path& ckpt_path,
   pilots::util::require_magic(ifs, "PILOTSCHKPT");
   pilots::util::BinaryReader r(ifs);
   const std::uint32_t ver = r.read_u32();
-  if (ver < 1 || ver > 4) throw std::runtime_error("checkpoint version not supported");
+  if (ver < 1 || ver > 5) throw std::runtime_error("checkpoint version not supported");
 
   (void)r.read_string(); // pilots_version at save (informational)
 
   ResumeMeta meta;
+  meta.version = ver;
   meta.config_hash = r.read_u64();
   if (meta.config_hash != (ver >= 4 ? expected_config_hash : legacy_raw_config_hash)) {
     throw std::runtime_error("checkpoint config_hash mismatch (wrong resume_from or config changed)");
@@ -484,7 +512,7 @@ void save_checkpoint_from(const fs::path& ckpt_path,
   pilots::util::atomic_write_binary(ckpt_path, [&](std::ostream& os) {
     pilots::util::write_magic(os, "PILOTSCHKPT");
     pilots::util::BinaryWriter w(os);
-    w.write_u32(4);
+    w.write_u32(5);
     w.write_string(PILOTS_VERSION_STR);
 
     w.write_u64(config_hash);
@@ -598,7 +626,9 @@ int Runner::run_impl_(bool validate_only) {
 
   const std::string input_s = cfg_.get_string("general", "input");
   const double dt = cfg_.get_double("general", "dt");
-  if (!(dt > 0.0)) throw std::runtime_error("dt must be > 0");
+  if (!(dt > 0.0) || !std::isfinite(dt)) {
+    throw std::runtime_error("general.dt must be finite and positive");
+  }
 
   const std::string outdir_s = cfg_.get_string("general", "output_dir", std::optional<std::string>("./out"));
   const bool print_profile = cfg_.get_bool("general", "profile", std::optional<bool>(true));
@@ -607,6 +637,10 @@ int Runner::run_impl_(bool validate_only) {
   const bool follow = cfg_.get_bool("general", "follow", std::optional<bool>(false));
   const int follow_poll_ms = static_cast<int>(cfg_.get_int64("general", "follow_poll_ms", std::optional<std::int64_t>(200)));
   const bool allow_header_change = cfg_.get_bool("general", "allow_header_change", std::optional<bool>(false));
+  std::optional<std::int64_t> expected_stride;
+  if (cfg_.has_key("general", "expected_timestep_stride")) {
+    expected_stride = cfg_.get_int64("general", "expected_timestep_stride");
+  }
 
   const std::size_t flush_every_frames = cfg_.get_size("general", "flush_every_frames", std::optional<std::size_t>(0));
   const double flush_every_seconds = cfg_.get_double("general", "flush_every_seconds", std::optional<double>(0.0));
@@ -659,6 +693,7 @@ int Runner::run_impl_(bool validate_only) {
   if (wants_checkpoint && !validate_only) reader.enable_prefix_hash();
   reader.set_follow(follow, follow_poll_ms);
   reader.set_allow_header_change(allow_header_change);
+  if (expected_stride) reader.set_expected_timestep_stride(*expected_stride);
   reader.set_stop_flag(&g_stop);
 
   // Profiling accumulators
@@ -1266,7 +1301,7 @@ int Runner::run_impl_(bool validate_only) {
   }
 
   if (validate_only) {
-    std::cerr << "[PILOTS] validation OK (no trajectory processing performed)\n"
+    std::cerr << "[PILOTS] configuration and first frame validated (later timesteps not checked)\n"
               << "         input=" << input_path.string() << "\n"
               << "         measures=" << measures.size() << " output_dir=" << output_dir_general.string() << "\n";
     if (sysctx.has_topology()) {
@@ -1319,12 +1354,61 @@ int Runner::run_impl_(bool validate_only) {
     t_reader += meta.reader_seconds;
     t_group_setup += meta.group_setup_seconds;
 
-    if (meta.frame_idx == 0 || meta.reader_offset < reader.tell_offset()) {
-      throw std::runtime_error("checkpoint does not cover the complete first frame");
+    // Old correlators interpreted INT64_MIN as an unused ring-buffer slot.
+    // Even if that origin has been evicted, lost samples cannot be repaired
+    // by appending to its accumulated sums.
+    if (meta.version < 5 && first_frame.timestep == std::numeric_limits<std::int64_t>::min()) {
+      throw std::runtime_error("legacy checkpoint with INT64_MIN time origin requires fresh analysis");
+    }
+    if (meta.frame_idx == 0 || meta.frame_idx > std::numeric_limits<std::size_t>::max()) {
+      throw std::runtime_error("checkpoint frame count is out of range");
     }
     {
       ScopedTimer tt(&t_reader);
-      reader.seek_verified_prefix(meta.reader_offset, meta.source_prefix_hash);
+      const bool replay = frame_stats.frames != meta.frame_idx;
+      if (replay) {
+        // Legacy checkpoints may contain no audit or only a suffix audit. Read
+        // the saved prefix once to recover elapsed steps without replaying the
+        // observables or blocking on a growing input that is now too short.
+        frame_stats = FrameStatsAcc{};
+        frame_stats.add(first_frame);
+        Frame history = first_frame;
+        reader.set_follow(false);
+        for (std::uint64_t n = 1; n < meta.frame_idx; ++n) {
+          if (reader.tell_offset() >= meta.reader_offset || !reader.next(history)) {
+            throw std::runtime_error("checkpoint frame count exceeds its input prefix");
+          }
+          frame_stats.add(history);
+        }
+        reader.set_follow(follow, follow_poll_ms);
+        if (reader.tell_offset() < meta.reader_offset) {
+          throw std::runtime_error("checkpoint offset extends past its last complete frame");
+        }
+      }
+      if (!replay && meta.frame_idx > 1 && meta.reader_offset <= reader.tell_offset()) {
+        throw std::runtime_error("checkpoint contains multiple frames at or before the first frame boundary");
+      }
+      if (meta.reader_offset < reader.tell_offset()) {
+        // An old last row without LF may have gained LF or CRLF on append.
+        // No bytes from the actual atom record may be absent from the prefix.
+        const auto extra = reader.tell_offset() - meta.reader_offset;
+        std::ifstream input(input_path, std::ios::binary);
+        input.seekg(static_cast<std::streamoff>(meta.reader_offset));
+        if (extra > 2 || (extra == 2 && input.get() != '\r') || input.get() != '\n') {
+          throw std::runtime_error("checkpoint does not cover the complete frame");
+        }
+      }
+      frame_stats.verify_timeline(first_frame.timestep, expected_stride);
+      if (meta.reader_offset == reader.tell_offset()) {
+        // The reader already decoded and hashed this prefix, including its
+        // terminal step. Avoid a second I/O pass during legacy migration.
+        if (meta.source_prefix_hash && *meta.source_prefix_hash != reader.prefix_hash()) {
+          throw std::runtime_error("checkpoint input prefix hash mismatch");
+        }
+      } else {
+        reader.seek_verified_prefix(meta.reader_offset, meta.source_prefix_hash,
+                                    first_frame.timestep, frame_stats.timestep_last);
+      }
     }
     inherited_unverified_source = meta.inherited_unverified_source;
     resume_source_check = meta.source_prefix_hash ? "matched_consumed_prefix" : "legacy_no_stored_checksum";
@@ -1374,6 +1458,7 @@ int Runner::run_impl_(bool validate_only) {
   }
   idx.output_dir = output_dir_general.string();
   idx.dt = dt;
+  idx.expected_timestep_stride = expected_stride;
   idx.follow = follow;
   idx.flush_every_frames = flush_every_frames;
   idx.flush_every_seconds = flush_every_seconds;
@@ -1503,12 +1588,14 @@ int Runner::run_impl_(bool validate_only) {
     output::write_results_json(results_json_path, idx);
   };
 
-  // Publish the initial or restored tables only after every measure and the
-  // input prefix have been accepted. A follow-mode reader can now tail them.
-  for (const auto& measure : measures) {
-    if (measure->supports_checkpoint()) measure->flush_partial();
+  // Restore leaves existing outputs in place until the next flush. In
+  // particular, rejecting the first appended step preserves the last result.
+  if (!resumed) {
+    for (const auto& measure : measures) {
+      if (measure->supports_checkpoint()) measure->flush_partial();
+    }
+    write_index();
   }
-  write_index();
 
   // If not resumed, process the already-read first frame as frame 0.
   Frame frame = first_frame;

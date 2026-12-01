@@ -48,6 +48,7 @@ public:
   // Read next frame into `frame`. On the first frame, also populates:
   // frame.id, frame.type, frame.mol (canonical ordering = first frame file order)
   // Each later frame must contain the same IDs exactly once, in any row order.
+  // Declared type and molecule assignments are checked by ID on every frame.
   // Inspect frame data only after next() returns true. An invalid frame throws
   // without advancing tell_offset(). Returns false on EOF or a follow-mode stop.
   bool next(Frame& frame) override;

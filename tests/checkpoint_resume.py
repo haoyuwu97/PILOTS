@@ -4,6 +4,7 @@ import json
 import math
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 
@@ -134,6 +135,58 @@ def check_input_prefix(cli, root):
         assert saved_files(out) == before
 
 
+def prefix_digest(text):
+    value = 1469598103934665603
+    for byte in text.encode("ascii"):
+        value = ((value ^ byte) * 1099511628211) & ((1 << 64) - 1)
+    return struct.pack("=Q", value)
+
+
+def check_legacy_identity(cli, root):
+    directory = root / "v5-native"
+    directory.mkdir()
+    trajectory = directory / "input.dump"
+    prefix = dump(0, SPLIT)
+    suffix = dump(SPLIT, len(STEPS))
+    trajectory.write_text(prefix, encoding="ascii")
+    run(cli, directory, config())
+    out = directory / "out"
+    state = out / "state.bin"
+    # v5 and v6 use the same binary layout. The v5 reader accumulated its
+    # measures using first-frame types, even on subsequent reassignment.
+    v6 = state.read_bytes()
+    magic = b"PILOTSCHKPT"
+    assert v6.startswith(magic + struct.pack("=I", 6))
+    legacy = magic + struct.pack("=I", 5) + v6[len(magic) + 4:]
+    original_digest = prefix_digest(prefix)
+    assert legacy.count(original_digest) == 1
+
+    original_row = "1 1 4 2 0\n"
+    assert prefix.count(original_row) == 1
+    changed_type = prefix.replace(original_row, "1 2 4 2 0\n")
+    # This source/digest pair represents a v5-produced checkpoint whose
+    # source bytes are authentic, but whose history violates atom identity.
+    state.write_bytes(legacy.replace(original_digest, prefix_digest(changed_type)))
+    trajectory.write_text(changed_type + suffix, encoding="ascii")
+    before = saved_files(out)
+    run(cli, directory, config(checkpoint_out="next.bin"), reject="type")
+    assert saved_files(out) == before
+
+    state.write_bytes(legacy)
+    changed_coordinate = prefix.replace(original_row, "1 1 9 2 0\n")
+    trajectory.write_text(changed_coordinate + suffix, encoding="ascii")
+    before = saved_files(out)
+    run(cli, directory, config(checkpoint_out="next.bin"), reject="prefix hash")
+    assert saved_files(out) == before
+
+    trajectory.write_text(prefix + suffix, encoding="ascii")
+    migrated = run(cli, directory, config(checkpoint_out="next.bin"))
+    assert migrated["run"]["frames_processed"] == len(STEPS)
+    assert (out / "next.bin").read_bytes().startswith(magic + struct.pack("=I", 6))
+    for name in OUTPUTS:
+        assert (out / name).read_bytes() == (root / "whole" / "out" / name).read_bytes()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cli", type=Path)
@@ -144,6 +197,7 @@ def main():
         check_resume(cli, root)
         check_unsupported(cli, root)
         check_input_prefix(cli, root)
+        check_legacy_identity(cli, root)
 
 
 if __name__ == "__main__":

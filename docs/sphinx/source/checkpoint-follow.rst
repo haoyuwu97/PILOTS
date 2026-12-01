@@ -17,6 +17,20 @@ The first frame establishes the canonical atom ID order. Each later frame must
 contain each of those integer IDs exactly once. Row order may change. The reader
 aligns coordinates and extra fields by ID and rejects duplicate, unknown, or
 malformed IDs. With a fixed atom count, a duplicate also implies a missing atom.
+For a LAMMPS input containing ``type`` or ``mol`` (also spelled
+``molecule``), each supplied value must remain fixed for its atom ID.
+PILOTS checks these fields on each frame, including rows in a different
+order. ``allow_header_change`` permits changes to optional extra columns
+while preserving these identity requirements. A change in species or
+molecule membership ends the run with an error identifying the affected atom.
+Streams without these columns retain their usual support for measures
+that do not need them.
+
+For a reactive or retyped trajectory, restrict a fixed-topology analysis
+to an interval with constant identities. Preserve the original parent
+and step range when reporting a segment. If earlier results used a type
+or molecule selection and the assignments may have changed, recheck the
+original dump. Older releases could silently reuse the first assignments.
 Only a complete, accepted frame advances the reader's checkpoint offset.
 
 Flush
@@ -56,10 +70,10 @@ file length and can change when frames are appended. For a continuously
 growing dump with ``follow=true``, use ``multitau``. Exact MSD is unavailable
 in follow mode. The FFT correlator is unimplemented.
 
-Version 5 and migration
+Version 6 and migration
 -----------------------
 
-A v4 or v5 checkpoint records a running checksum through the last complete frame.
+A v4 or later checkpoint records a running checksum through the last complete frame.
 On restart the reader rereads that prefix once and verifies it before
 consuming appended frames. Truncation or an edit inside the prefix raises an
 error. Keep the same input path, topology and mapping. Of the parsed INI
@@ -88,4 +102,12 @@ steps. Allow time proportional to its original number of contributing pairs.
 Once the prefix is accepted, ``run.frame_stats`` includes both sides of the
 restart. Dynamic-selection audits describe the current invocation, as recorded
 in ``run.dynamic_selection_audit_scope``. A new checkpoint requires a reader
-that supports v5. Keep the original checkpoint during migration.
+that supports v6. Keep the original checkpoint during migration.
+
+For native LAMMPS inputs, the v6 writer checks stable per-ID type and molecule
+assignments as it reads each frame. Resuming v1–5 decodes the saved prefix
+once using the current reader, also checking its saved checksum when available.
+A changed assignment inside that prefix stops migration before any new
+measure output or checkpoint is written. Consistent files can continue from
+their saved observables. Subsequent v6 resumes verify the source digest and
+validate assignments in the appended frames.

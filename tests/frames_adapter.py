@@ -21,7 +21,7 @@ def run(cli, case, config, filename, contents, error=()):
     if error:
         assert result.returncode != 0, f"{case.name} unexpectedly succeeded"
         assert any(term.lower() in result.stderr.lower() for term in error), result.stderr
-        return
+        return result.stderr
     assert result.returncode == 0, result.stderr
     return json.loads((case / "results/results.json").read_text())
 
@@ -58,6 +58,58 @@ def remap_cations_without_molecules(data):
     return "\n".join(lines)
 
 
+def native_fixed_identity(cli, root):
+    config = """[general]
+input = sites.dump
+dt = 1
+output_dir = results
+[groups]
+a = type:1
+b = type:2
+[measure.contacts]
+type = rdf
+group = a
+group_b = b
+r_max = 2
+dr = 2
+output = contact.dat
+"""
+    # Atom 202 is one length unit from A, and 303 is seven away. Exchanging
+    # their types would change the pair count from 1 to 0 (two-frame mean 0.5).
+    first = ["101 1 7 1 1 1", "202 2 8 2 1 1", "303 3 9 8 1 1"]
+    def frame(step, columns, rows):
+        return (f"ITEM: TIMESTEP\n{step}\nITEM: NUMBER OF ATOMS\n3\n"
+                f"ITEM: BOX BOUNDS pp pp pp\n0 20\n0 20\n0 20\nITEM: ATOMS {columns}\n"
+                + "\n".join(rows) + "\n")
+
+    columns = "id type mol xu yu zu"
+    start = frame(10, columns, first)
+    permuted = list(reversed(first))
+    stable = root / "native_fixed_ids"
+    run(cli, stable, config, "sites.dump", start + frame(20, columns, permuted))
+    rows = (stable / "results/contact.dat").read_text().splitlines()
+    numeric = [line.split() for line in rows if line and not line.startswith("#")]
+    assert len(numeric) == 1
+    assert float(numeric[0][4]) == 1.0 and int(numeric[0][5]) == 2
+
+    changed_types = ["303 2 9 8 1 1", "202 3 8 2 1 1", first[0]]
+    error = run(cli, root / "native_type_exchange", config, "sites.dump",
+                start + frame(20, columns, changed_types), error=("type",))
+    assert "303" in error and "timestep 20" in error, error
+
+    # Reordered header and rows are legal when enabled. Changing the molecule
+    # assignment of atom 202 without changing its type is still unsupported.
+    reordered = "mol xu yu zu type id"
+    second = ["9 8 1 1 3 303", "8 2 1 1 2 202", "7 1 1 1 1 101"]
+    allow = config.replace("[general]", "[general]\nallow_header_change = true")
+    run(cli, root / "native_columns_reordered", allow, "sites.dump",
+        start + frame(20, reordered, second))
+    second[1] = "7 2 1 1 2 202"
+    error = run(cli, root / "native_molecule_change", allow, "sites.dump",
+                start + frame(20, reordered, second), error=("mol",))
+    assert "202" in error and "timestep 20" in error, error
+
+
 def main(cli):
     data = (FIXTURE / "film.frames").read_text()
     config = (FIXTURE / "film.ini").read_text()
@@ -68,6 +120,7 @@ def main(cli):
 
     with tempfile.TemporaryDirectory(prefix="pilots-interchange-") as directory:
         root = Path(directory)
+        native_fixed_identity(cli, root)
         native_idx = run(cli, root / "native", native_config, "reference.dump", native)
         idx = run(cli, root / "neutral", config, "film.frames", data)
         native_run = native_idx["run"]

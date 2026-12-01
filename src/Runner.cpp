@@ -82,6 +82,8 @@ std::uint64_t checkpoint_config_hash(const pilots::IniConfig& cfg) {
   return pilots::fnv1a64_bytes(contents.data(), contents.size());
 }
 
+constexpr std::uint32_t checkpoint_version = 6;
+
 struct ResumeMeta {
   std::uint32_t version = 0;
   std::uint64_t config_hash = 0;
@@ -388,7 +390,7 @@ ResumeMeta load_checkpoint_into(const fs::path& ckpt_path,
   pilots::util::require_magic(ifs, "PILOTSCHKPT");
   pilots::util::BinaryReader r(ifs);
   const std::uint32_t ver = r.read_u32();
-  if (ver < 1 || ver > 5) throw std::runtime_error("checkpoint version not supported");
+  if (ver < 1 || ver > checkpoint_version) throw std::runtime_error("checkpoint version not supported");
 
   (void)r.read_string(); // pilots_version at save (informational)
 
@@ -512,7 +514,7 @@ void save_checkpoint_from(const fs::path& ckpt_path,
   pilots::util::atomic_write_binary(ckpt_path, [&](std::ostream& os) {
     pilots::util::write_magic(os, "PILOTSCHKPT");
     pilots::util::BinaryWriter w(os);
-    w.write_u32(5);
+    w.write_u32(checkpoint_version);
     w.write_string(PILOTS_VERSION_STR);
 
     w.write_u64(config_hash);
@@ -1384,20 +1386,26 @@ int Runner::run_impl_(bool validate_only) {
     }
     {
       ScopedTimer tt(&t_reader);
-      const bool replay = frame_stats.frames != meta.frame_idx;
+      const bool rebuild_stats = frame_stats.frames != meta.frame_idx;
+      // Earlier LAMMPS readers cached type/mol from the first frame. Even a
+      // matching byte digest can describe a prefix with changed assignments.
+      const bool replay = rebuild_stats || meta.version < 6;
       if (replay) {
-        // Legacy checkpoints may contain no audit or only a suffix audit. Read
-        // the saved prefix once to recover elapsed steps without replaying the
-        // observables or blocking on a growing input that is now too short.
-        frame_stats = FrameStatsAcc{};
-        frame_stats.add(first_frame);
+        // Decode just the saved prefix without evaluating any measure twice.
+        if (rebuild_stats) {
+          frame_stats = FrameStatsAcc{};
+          frame_stats.add(first_frame);
+        }
         Frame history = first_frame;
         reader.set_follow(false);
         for (std::uint64_t n = 1; n < meta.frame_idx; ++n) {
           if (reader.tell_offset() >= meta.reader_offset || !reader.next(history)) {
             throw std::runtime_error("checkpoint frame count exceeds its input prefix");
           }
-          frame_stats.add(history);
+          if (rebuild_stats) frame_stats.add(history);
+        }
+        if (history.timestep != frame_stats.timestep_last) {
+          throw std::runtime_error("checkpoint last step disagrees with its input prefix");
         }
         reader.set_follow(follow, follow_poll_ms);
         if (reader.tell_offset() < meta.reader_offset) {

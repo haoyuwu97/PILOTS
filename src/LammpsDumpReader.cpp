@@ -272,10 +272,8 @@ bool LammpsDumpReader::next(Frame& frame) {
           std::int64_t ix = 0, iy = 0, iz = 0;
 
           bool have_id = false;
-          // We only store type/mol from the first frame (canonical ordering). For subsequent frames,
-          // type/mol may still appear in the dump, but we do not require parsing them.
-          bool have_type = (!first_frame_) || (col_.type < 0);
-          bool have_mol  = (!first_frame_) || (col_.mol  < 0);
+          bool have_type = col_.type < 0;
+          bool have_mol  = col_.mol < 0;
           bool have_xu = !col_.have_unwrapped();
           bool have_yu = !col_.have_unwrapped();
           bool have_zu = !col_.have_unwrapped();
@@ -293,6 +291,16 @@ bool LammpsDumpReader::next(Frame& frame) {
                 throw die("failed to parse id");
               }
               have_id = true;
+            } else if (col_idx == col_.type) {
+              if (!parse_int(tok, type)) {
+                throw die("failed to parse type at timestep " + std::to_string(frame.timestep));
+              }
+              have_type = true;
+            } else if (col_idx == col_.mol) {
+              if (!parse_int(tok, mol)) {
+                throw die("failed to parse mol at timestep " + std::to_string(frame.timestep));
+              }
+              have_mol = true;
             }
             // Extra scalar fields (auto-captured from header)
             if (!extra_specs_.empty() && col_idx >= 0 && col_idx < static_cast<int>(extra_slot_by_col_.size())) {
@@ -306,22 +314,6 @@ bool LammpsDumpReader::next(Frame& frame) {
                 extra_values[static_cast<std::size_t>(slot)] = v;
               }
             }
-            if (first_frame_) {
-              if (col_.type >= 0 && col_idx == col_.type) {
-                if (!parse_int(tok, type)) {
-                  if (follow_ && ifs_.eof()) throw NeedMoreData{};
-                  throw die("failed to parse type");
-                }
-                have_type = true;
-              } else if (col_.mol >= 0 && col_idx == col_.mol) {
-                if (!parse_int(tok, mol)) {
-                  if (follow_ && ifs_.eof()) throw NeedMoreData{};
-                  throw die("failed to parse mol");
-                }
-                have_mol = true;
-              }
-            }
-
             if (col_.have_unwrapped()) {
               if (col_idx == col_.xu) {
                 if (!parse_finite_coordinate(tok, xu)) {
@@ -427,6 +419,16 @@ bool LammpsDumpReader::next(Frame& frame) {
             if (seen_in_frame_[idx]) {
               throw die("duplicate atom id " + std::to_string(id) +
                         " at timestep " + std::to_string(frame.timestep));
+            }
+            if (frame.has_type && type != types_first_[idx]) {
+              throw die("atom type changed for atom ID " + std::to_string(id) +
+                        " at timestep " + std::to_string(frame.timestep) + ": first " +
+                        std::to_string(types_first_[idx]) + ", observed " + std::to_string(type));
+            }
+            if (frame.has_mol && mol != molecules_first_[idx]) {
+              throw die("molecule ID changed for atom ID " + std::to_string(id) +
+                        " at timestep " + std::to_string(frame.timestep) + ": first " +
+                        std::to_string(molecules_first_[idx]) + ", observed " + std::to_string(mol));
             }
             seen_in_frame_[idx] = 1;
             frame.xu[idx] = ux;

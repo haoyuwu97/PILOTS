@@ -68,6 +68,25 @@ void check_rejection(const fs::path& path, const std::string& canonical,
   throw std::runtime_error("reader accepted invalid IDs " + next_first + ", " + next_second);
 }
 
+void check_identity_change_offset(const fs::path& path) {
+  const std::string header = "\nITEM: NUMBER OF ATOMS\n2\nITEM: BOX BOUNDS pp pp pp\n"
+                             "0 10\n0 10\n0 10\nITEM: ATOMS id type mol xu yu zu\n";
+  const auto good = "ITEM: TIMESTEP\n10" + header + "31 1 8 0 0 0\n7 2 9 1 0 0\n";
+  const auto next = "ITEM: TIMESTEP\n20" + header + "7 2 9 1 0 0\n31 1 9 0 0 0\n";
+  write_dump(path, good + next);
+  pilots::LammpsDumpReader reader(path.string());
+  pilots::Frame data;
+  require(reader.next(data), "first frame missing before molecule reassignment");
+  try {
+    reader.next(data);
+  } catch (const std::runtime_error& error) {
+    require(std::string(error.what()).find("molecule") != std::string::npos, error.what());
+    require(reader.tell_offset() == good.size(), "mixed-topology frame advanced checkpoint offset");
+    return;
+  }
+  throw std::runtime_error("accepted molecule reassignment on the final row of a frame");
+}
+
 void check_partial_retry(const fs::path& path) {
   const auto first = frame(0, "2", "1");
   const auto second = frame(1, "1", "2");
@@ -134,6 +153,7 @@ int main(int argc, char** argv) {
     check_rejection(path, "2", "1", "3");             // unknown ID
     check_rejection(path, "2", "1", "2.5");
     check_rejection(path, "2", "1", "2junk");
+    check_identity_change_offset(path);
     check_partial_retry(path);
     check_unterminated_id(path);
     fs::remove(path);

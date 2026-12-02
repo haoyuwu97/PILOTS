@@ -306,3 +306,51 @@ spaced. A count sum gives equal weight to each saved frame. The complete
 step list, step duration in fs, fractional edges and box volume in Å³ are
 included. Block sums lose within-block timing and cannot recover individual
 particle histories. See `tests/installed_folded.py` for a runnable example.
+
+### Project folded counts onto two layers
+
+Use `pilotsio.layers.project` for a piecewise linear rescaling of a folded
+depth axis. It accepts one `pilotsio.folded_blocks.v1` document and returns
+a `pilotsio.layer_profile.v1` dictionary. The projection has no NumPy
+dependency. For example, for a manufactured five-bin, two-species system
+whose solid occupies bins 3 and 4, the following uses all complete blocks.
+
+```python
+from pathlib import Path
+import hashlib, json
+from pilotsio.layers import project
+raw = Path("blocks.json").read_bytes()
+doc = json.loads(raw)
+cfg = dict(document_sha256=hashlib.sha256(raw).hexdigest(),
+           fold_coordinate="center 1, exterior 0", interface_bin=3, reverse=True,
+           layer_names=["solid","liquid"], thickness_nm=[1,3], cells=[2,2],
+           mean_mol_m3={"X":5, "Y":1}, blocks=[0,len(doc["counts"])],
+           uniform_fraction=0)
+result = project(doc, **cfg)
+Path("config.json").write_text(json.dumps(cfg))
+```
+
+The CLI reads the same two objects and creates a new file.
+
+```sh
+python -m pilotsio.layers blocks.json config.json layers.json
+```
+
+The digest identifies the canonical UTF-8 JSON emitted by `export_blocks`
+(including its final newline). For data exchange, use the expected digest
+from a trusted manifest. The fold coordinate must match the source exactly.
+`interface_bin` indexes the original fractional edges. `reverse=True`
+puts the highest original bin at z=0. Layer names, thicknesses and cell
+counts always follow increasing device z. Block indices are zero-based and
+exclude the end index. Samples have equal weight regardless of time gaps.
+
+Within each layer the algorithm splits the observed mass using exact integer
+bin overlaps, assuming uniform density inside each source bin. Whole-device
+mean concentrations in mol/m³ and thicknesses in nm are required inputs.
+The result preserves each species' observed fraction in each layer. The
+optional uniform fraction from 0 to 1 mixes the profile with its own layer
+mean. Zero cells stay zero by default. An empty layer stays empty even with
+mixing. Original window count sums, steps and model identities accompany
+the projected concentrations. These are conditional initial profiles without
+lateral information, transport coefficients or thermodynamic calibration.
+Run `python -I tests/installed_layers.py` from this directory after installing.

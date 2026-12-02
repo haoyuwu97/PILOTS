@@ -558,6 +558,51 @@ Transport family
    \qquad
    \sigma_{\alpha\alpha}^{\mathrm{GK}}(t)=\frac{1}{V k_B T}\int_0^t C_{\alpha\alpha}(\tau)\,d\tau
 
+Finite-lag charge displacement
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Use ``charge_displacement`` to test how much different particles' motion
+contributes to a selected group's charge displacement. For each pair of
+frames, PILOTS forms the displacement of each atom in unwrapped coordinates.
+It averages the following sums over the contributing time origins:
+
+.. math::
+
+   M_{\alpha}(\tau) &= \left\langle\left(\sum_i q_i\,\Delta r_{i\alpha}\right)^2\right\rangle,\\
+   S_{\alpha}(\tau) &= \left\langle\sum_i q_i^2\,(\Delta r_{i\alpha})^2\right\rangle.
+
+The ``m_*`` and ``self_*`` columns contain these collective and single-particle
+sums. Their totals sum the requested Cartesian components. The signed
+``distinct_total = m_total - self_total`` includes all cross terms within the
+selection, including pairs of the same species. A negative value means those
+cross terms reduce the squared charge displacement at that lag.
+
+.. code-block:: ini
+
+   [measure.salt_motion]
+   type = charge_displacement
+   group = salt
+   correlator = exact
+   lag_axis = timestep
+   frame_end = 9
+   output = salt_motion.dat
+
+Define a static group named ``salt`` in the configuration. The analyzer
+requires stable atom identities, unwrapped positions and a finite charge
+(``q_field = q`` by default) that stays fixed for each selected atom.
+The moments have units of charge squared times length squared. For example,
+charges in elementary charge units and positions in angstroms give
+:math:`e^2\,\mathrm{\AA}^2`. Each selected atom contributes to the sum
+regardless of the group size. The method uses the exact correlator and a
+bounded frame window. Memory for displacement history grows with the window
+length and the number of selected atoms.
+
+Use ``count_pairs`` and the minimum and maximum step differences to see the
+sampling support for each lag. Pairs can share frames and the same trajectory
+parent. Inferring bulk conductivity also requires appropriate carrier
+coverage, normalization and a supported long-time transport regime. The
+finite-lag output can be used without specifying temperature or volume.
+
 ``conductivity_einstein`` / ``ionic_conductivity_einstein`` / ``charge_msd``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

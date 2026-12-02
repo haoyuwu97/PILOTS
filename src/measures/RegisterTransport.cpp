@@ -65,7 +65,8 @@ struct ChargeEinsteinOptions {
   CorrelatorSpec corr;
   int diag_mask = 7;
   std::string q_field = "q";
-  double kbt = 1.0;
+  // Present only for the legacy Einstein conductivity estimator.
+  std::optional<double> kbt;
 };
 
 struct SiteHopOptions {
@@ -391,7 +392,7 @@ public:
                                             ChargeEinsteinPairOpT6{q_, opt_.diag_mask});
   }
 
-  std::string type() const override { return "conductivity_einstein"; }
+  std::string type() const override { return opt_.kbt ? "conductivity_einstein" : "charge_displacement"; }
   std::string instance_name() const override { return instance_name_; }
 
   output::MeasureDescriptor describe() const override {
@@ -409,14 +410,21 @@ public:
     od.columns = {
         "lag", "time",
         "m_xx", "m_yy", "m_zz", "m_total",
-        "self_xx", "self_yy", "self_zz", "self_total", "distinct_total",
-        "sigma_xx", "sigma_yy", "sigma_zz", "sigma_total", "sigma_self", "sigma_distinct", "haven_ratio",
-        "count_pairs", "sem_m_xx", "sem_m_yy", "sem_m_zz", "n_blocks", "mean_dtimestep"};
+        "self_xx", "self_yy", "self_zz", "self_total", "distinct_total"};
+    if (opt_.kbt) {
+      od.columns.insert(od.columns.end(), {
+          "sigma_xx", "sigma_yy", "sigma_zz", "sigma_total", "sigma_self", "sigma_distinct", "haven_ratio",
+          "count_pairs", "sem_m_xx", "sem_m_yy", "sem_m_zz", "n_blocks", "mean_dtimestep"});
+    } else {
+      od.columns.insert(od.columns.end(), {"count_pairs", "mean_dtimestep", "min_dtimestep", "max_dtimestep"});
+      md.params["moment_unit"] = "q_field_unit^2 * analysis_length_unit^2";
+      md.params["normalization"] = "mean over contributing frame pairs; sum over selected atoms";
+    }
     md.outputs.push_back(std::move(od));
 
     md.params["components"] = components_name_();
     md.params["q_field"] = opt_.q_field;
-    md.params["kbt"] = dstr(opt_.kbt);
+    if (opt_.kbt) md.params["kbt"] = dstr(*opt_.kbt);
     md.params["frame_start"] = std::to_string(opt_.range.frame_start);
     md.params["frame_end"] = std::to_string(opt_.range.frame_end);
     md.params["correlator"] = opt_.corr.type;
@@ -436,6 +444,15 @@ public:
 
   void on_frame(const Frame& frame, std::size_t frame_index) override {
     if (!frame_in_range_(frame_index)) return;
+    const auto charges = frame.require_dfield(opt_.q_field);
+    for (std::size_t p = 0; p < sel_.idx.size(); ++p) {
+      const auto i = sel_.idx[p];
+      if (!std::isfinite(charges[i]) || charges[i] != q_[p]) {
+        const auto reason = std::isfinite(charges[i]) ? "charge changed" : "non-finite charge";
+        throw std::runtime_error(type() + ": " + reason + " for selected atom ID "
+                                 + std::to_string(frame.id[i]) + " at timestep " + std::to_string(frame.timestep));
+      }
+    }
     const auto xu = frame.require_dfield("xu");
     const auto yu = frame.require_dfield("yu");
     const auto zu = frame.require_dfield("zu");
@@ -455,8 +472,10 @@ public:
                 std::span<const double>(zero_.data(), zero_.size()),
                 std::span<const double>(zero_.data(), zero_.size()),
                 std::span<const double>(zero_.data(), zero_.size()));
-    volume_sum_ += frame.box.lx() * frame.box.ly() * frame.box.lz();
-    ++n_frames_used_;
+    if (opt_.kbt) {
+      volume_sum_ += frame.box.lx() * frame.box.ly() * frame.box.lz();
+      ++n_frames_used_;
+    }
   }
 
   void flush_partial() override {
@@ -469,17 +488,21 @@ public:
 
 private:
   void validate_() const {
-    if (sel_.idx.empty()) throw std::runtime_error("conductivity_einstein: selection is empty");
+    if (sel_.idx.empty()) throw std::runtime_error(type() + ": selection is empty");
     if (q_.size() != sel_.idx.size()) {
-      throw std::runtime_error("conductivity_einstein: selected charge vector size does not match selection size");
+      throw std::runtime_error(type() + ": selected charge vector size does not match selection size");
     }
-    if (opt_.range.frame_start < 0) throw std::runtime_error("conductivity_einstein: frame_start must be >= 0");
+    if (opt_.range.frame_start < 0) throw std::runtime_error(type() + ": frame_start must be >= 0");
     if (opt_.range.frame_end >= 0 && opt_.range.frame_end < opt_.range.frame_start) {
-      throw std::runtime_error("conductivity_einstein: frame_end must be -1 or >= frame_start");
+      throw std::runtime_error(type() + ": frame_end must be -1 or >= frame_start");
     }
-    if (!(opt_.kbt > 0.0)) throw std::runtime_error("conductivity_einstein: kbt must be > 0");
+    for (double q : q_) {
+      if (!std::isfinite(q)) throw std::runtime_error(type() + ": non-finite charge in the selected reference atoms");
+    }
+    if (opt_.kbt && (!std::isfinite(*opt_.kbt) || *opt_.kbt <= 0.0))
+      throw std::runtime_error(type() + ": kbt must be finite and > 0");
     if (count_diag_dims(opt_.diag_mask) <= 0) {
-      throw std::runtime_error("conductivity_einstein: at least one component must be selected");
+      throw std::runtime_error(type() + ": at least one component must be selected");
     }
   }
 
@@ -511,7 +534,7 @@ private:
     const CorrelationSeriesT6 series = corr_->snapshot();
     const auto& t = series_time_axis(series);
     const double mean_volume = (n_frames_used_ > 0) ? (volume_sum_ / static_cast<double>(n_frames_used_)) : 0.0;
-    const double pref = (mean_volume > 0.0) ? (1.0 / (mean_volume * opt_.kbt)) : 0.0;
+    const double pref = (opt_.kbt && mean_volume > 0.0) ? (1.0 / (mean_volume * opt_.kbt.value())) : 0.0;
     const double dinv = 1.0 / static_cast<double>(count_diag_dims(opt_.diag_mask));
 
     util::atomic_write_text(output_path_, [&](std::ostream& ofs) {
@@ -529,6 +552,14 @@ private:
         const double mtotal = mxx + myy + mzz;
         const double stotal = sxx + syy + szz;
         const double distinct = mtotal - stotal;
+        ofs << series.lag[i] << ' ' << tau << ' '
+            << mxx << ' ' << myy << ' ' << mzz << ' ' << mtotal << ' '
+            << sxx << ' ' << syy << ' ' << szz << ' ' << stotal << ' ' << distinct << ' ';
+        if (!opt_.kbt) {
+          ofs << series.count_pairs.at(i) << ' ' << series.mean_dtimestep.at(i) << ' '
+              << series.min_dtimestep.at(i) << ' ' << series.max_dtimestep.at(i) << '\n';
+          continue;
+        }
         double sigma_xx = 0.0, sigma_yy = 0.0, sigma_zz = 0.0;
         double sigma_total = 0.0, sigma_self = 0.0, sigma_distinct = 0.0;
         if (tau > 0.0 && pref > 0.0) {
@@ -540,11 +571,7 @@ private:
           sigma_distinct = sigma_total - sigma_self;
         }
         const double haven = (sigma_self > 0.0) ? (sigma_total / sigma_self) : 0.0;
-        ofs << series.lag[i] << ' '
-            << tau << ' '
-            << mxx << ' ' << myy << ' ' << mzz << ' ' << mtotal << ' '
-            << sxx << ' ' << syy << ' ' << szz << ' ' << stotal << ' ' << distinct << ' '
-            << sigma_xx << ' ' << sigma_yy << ' ' << sigma_zz << ' '
+        ofs << sigma_xx << ' ' << sigma_yy << ' ' << sigma_zz << ' '
             << sigma_total << ' ' << sigma_self << ' ' << sigma_distinct << ' ' << haven << ' '
             << ((i < series.count_pairs.size()) ? series.count_pairs[i] : 0) << ' '
             << ((i < series.sem_xx.size()) ? series.sem_xx[i] : 0.0) << ' '
@@ -557,13 +584,19 @@ private:
   }
 
   void write_header_(std::ostream& ofs) const {
-    ofs << "# PILOTS: collective-charge Einstein conductivity / Nernst-Einstein decomposition\n";
+    if (opt_.kbt) ofs << "# PILOTS: collective-charge Einstein conductivity / Nernst-Einstein decomposition\n";
+    else ofs << "# PILOTS: finite-lag collective charge displacement and self moments\n"
+             << "# Moment units: (input charge unit)^2 * (analysis length unit)^2\n";
     ofs << "# selection: " << sel_.name << "\n";
     ofs << "# components: " << components_name_() << "\n";
     ofs << "# q_field: " << opt_.q_field << "\n";
     ofs << "# correlator: " << opt_.corr.type << ", lag_axis: " << pilots::lag_axis_name(opt_.corr.axis) << "\n";
-    ofs << "# kbt: " << opt_.kbt << "\n";
-    ofs << "# columns: lag  time  m_xx  m_yy  m_zz  m_total  self_xx  self_yy  self_zz  self_total  distinct_total  sigma_xx  sigma_yy  sigma_zz  sigma_total  sigma_self  sigma_distinct  haven_ratio  count_pairs  sem_m_xx  sem_m_yy  sem_m_zz  n_blocks  mean_dtimestep\n";
+    if (opt_.kbt) ofs << "# kbt: " << *opt_.kbt << "\n";
+    ofs << "# columns: lag  time  m_xx  m_yy  m_zz  m_total  self_xx  self_yy  self_zz  self_total  distinct_total";
+    if (opt_.kbt)
+      ofs << "  sigma_xx  sigma_yy  sigma_zz  sigma_total  sigma_self  sigma_distinct  haven_ratio  count_pairs  sem_m_xx  sem_m_yy  sem_m_zz  n_blocks  mean_dtimestep\n";
+    else
+      ofs << "  count_pairs  mean_dtimestep  min_dtimestep  max_dtimestep\n";
   }
 
   std::string instance_name_;
@@ -913,18 +946,21 @@ MeasureCapabilities conductivity_einstein_caps(const IniConfig& cfg,
   return caps;
 }
 
-std::unique_ptr<IMeasure> conductivity_einstein_create(const IniConfig& cfg,
+template <bool moments_only>
+std::unique_ptr<IMeasure> charge_einstein_create(const IniConfig& cfg,
                                                        const std::string& section,
                                                        const std::string& instance,
                                                        const MeasureBuildEnv& env,
                                                        const SystemContext& sysctx) {
   (void)sysctx;
-  if (!env.first_frame || !env.selection_provider) throw std::runtime_error("conductivity_einstein factory: missing first_frame or SelectionProvider");
+  const std::string measure = moments_only ? "charge_displacement" : "conductivity_einstein";
+  if (!env.first_frame || !env.selection_provider)
+    throw std::runtime_error(measure + " factory: missing first_frame or SelectionProvider");
   const Frame& frame0 = *env.first_frame;
   const std::string group = cfg.get_string(section, "group", std::optional<std::string>("all"));
   const std::string topo = cfg.get_string(section, "topo_group", std::optional<std::string>("all"));
   const std::string comb = cfg.get_string(section, "combine", std::optional<std::string>("A&T"));
-  SelectionView sel = get_static_combined_view(*env.selection_provider, frame0, group, topo, comb, "conductivity_einstein");
+  SelectionView sel = get_static_combined_view(*env.selection_provider, frame0, group, topo, comb, measure);
 
   ChargeEinsteinOptions opt;
   opt.range.frame_start = cfg.get_int64(section, "frame_start", std::optional<std::int64_t>(0));
@@ -932,14 +968,20 @@ std::unique_ptr<IMeasure> conductivity_einstein_create(const IniConfig& cfg,
   opt.range.dry_run = env.dry_run;
   opt.diag_mask = parse_diag_mask(cfg.get_string(section, "components", std::optional<std::string>("xxyyzz")));
   opt.q_field = cfg.get_string(section, "q_field", std::optional<std::string>("q"));
-  opt.kbt = cfg.get_double(section, "kbt");
   opt.corr = parse_correlator_spec(cfg, section, env.dt);
+  if constexpr (moments_only) {
+    if (opt.corr.type != "exact") throw std::runtime_error("charge_displacement requires correlator=exact");
+    if (cfg.has_key(section, "kbt")) throw std::runtime_error("charge_displacement does not use kbt");
+  } else {
+    opt.kbt = cfg.get_double(section, "kbt");
+  }
   opt.range.frame_end = resolve_exact_frame_end(opt.corr, env.follow, opt.range.frame_start, opt.range.frame_end, env.count_input_frames);
 
   const auto q0 = frame0.require_dfield(opt.q_field);
   const std::vector<double> q_sel = selected_field_copy(sel, q0);
 
-  const fs::path out = resolve_measure_output_path(cfg, section, env, "output", "conductivity_einstein.dat");
+  const auto default_output = moments_only ? "charge_displacement.dat" : "conductivity_einstein.dat";
+  const fs::path out = resolve_measure_output_path(cfg, section, env, "output", default_output);
 
   return std::make_unique<ChargeEinsteinMeasure>(instance, out.string(), sel, opt, q_sel);
 }
@@ -989,9 +1031,10 @@ std::unique_ptr<IMeasure> site_hop_create(const IniConfig& cfg,
 
 static MeasureRegistrar g_register_current_acf("current_acf", &current_acf_caps, &current_acf_create);
 static MeasureRegistrar g_register_conductivity_gk_alias("conductivity_gk", &current_acf_caps, &current_acf_create);
-static MeasureRegistrar g_register_conductivity_einstein("conductivity_einstein", &conductivity_einstein_caps, &conductivity_einstein_create);
-static MeasureRegistrar g_register_ionic_conductivity_einstein_alias("ionic_conductivity_einstein", &conductivity_einstein_caps, &conductivity_einstein_create);
-static MeasureRegistrar g_register_charge_msd_alias("charge_msd", &conductivity_einstein_caps, &conductivity_einstein_create);
+static MeasureRegistrar g_register_conductivity_einstein("conductivity_einstein", &conductivity_einstein_caps, &charge_einstein_create<false>);
+static MeasureRegistrar g_register_ionic_conductivity_einstein_alias("ionic_conductivity_einstein", &conductivity_einstein_caps, &charge_einstein_create<false>);
+static MeasureRegistrar g_register_charge_displacement("charge_displacement", &conductivity_einstein_caps, &charge_einstein_create<true>);
+static MeasureRegistrar g_register_charge_msd_alias("charge_msd", &conductivity_einstein_caps, &charge_einstein_create<false>);
 static MeasureRegistrar g_register_site_hop_stats("site_hop_stats", &site_hop_caps, &site_hop_create);
 static MeasureRegistrar g_register_hop_stats_alias("hop_stats", &site_hop_caps, &site_hop_create);
 

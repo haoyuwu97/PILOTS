@@ -733,6 +733,77 @@ Even though this file was introduced for OMIEC-oriented workflows, the retained 
 Insertion and slab-kernel calibration family
 --------------------------------------------
 
+``projected_accessibility``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Estimate the fraction of a three-dimensional column accessible to a point
+probe. Each trial is uniform in the two selected fractional bin intervals
+and along the full remaining box direction. If the minimum periodic distance
+to **any** selected atom center is strictly less than ``cutoff``, the point
+is blocked. The threshold is the full exclusion distance in angstroms.
+There are no implicit atomic radii, force-field parameters or solvent terms.
+
+Use ``lammps_metadata_v1`` or ``pilots_frames_v1`` with a fixed orthogonal
+box and periodic boundaries on all axes. The reader normalizes positions
+to angstroms. Supply a static group with verified membership. For example,
+if molecules 1 and 2 form the obstacle, add their selection and the
+following measure to the configuration.
+
+.. code-block:: ini
+
+   [groups]
+   obstacle = mol:1,2
+
+   [measure.access]
+   type = projected_accessibility
+   group = obstacle
+   axis_u = x
+   axis_v = z
+   n_u_bins = 4
+   n_v_bins = 8
+   cutoff = 2.0
+   samples_per_cell = 128
+   seed = 1023
+   output = access.dat
+
+For each frame the output contains one row per cell with integer columns
+``timestep u_bin v_bin n_access n_trials``. The fraction is
+``n_access / n_trials``. The time support is the sequence of recorded
+steps. Optional ``frame_start`` and ``frame_end`` use zero-based inclusive
+indices. Each window uses the same points if the geometry, grid, axes,
+trial count and seed match. This common sampling makes paired changes
+measurable. Use additional seeds to estimate numerical integration error.
+Repeated queries across time do not represent independent trajectories.
+
+For large outputs, iterate through the indexed text file using Python.
+Parsing integer fields directly preserves long timestep indices.
+
+.. code-block:: python
+
+   from pathlib import Path
+   from pilotsio import PilotsResults
+
+   results = PilotsResults(Path("results"))
+   with results.dataset_path("access").open() as rows:
+       for line in rows:
+           if line.startswith("#"):
+               continue
+           step, u, v, accessible, total = map(int, line.split())
+           fraction = accessible / total
+
+For a specified finite penalty :math:`b=\beta U` in the blocked region
+and zero elsewhere, the estimated dimensionless insertion cost is
+:math:`-\log[h+(1-h)\exp(-b)]`. To pool equal-weight frames, average
+the accessible fractions before applying this formula. Averaging the
+frame costs estimates a different observable. This geometric measure
+alone supplies no ion free energy or statistical confidence interval.
+
+The measure streams counts into a temporary file and commits the output
+on finalization. An explicitly requested end frame must exist. Check the
+run exit status and expected frame count before use. Use distinct output
+paths for concurrent measures. Tilted cells, slab transforms, dynamic
+selections, follow mode and checkpoint recovery are unsupported.
+
 ``src/measures/RegisterInsertionProfiles.cpp``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

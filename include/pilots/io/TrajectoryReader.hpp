@@ -14,6 +14,8 @@
 
 namespace pilots {
 
+class IniConfig;
+
 // Describes the source as read, and the coordinate length unit delivered to measures.
 // Empty strings and absent step_seconds indicate that the source does not declare them.
 struct ReaderMetadata {
@@ -25,6 +27,10 @@ struct ReaderMetadata {
   std::string protocol_id;
   std::optional<double> step_seconds;
   std::map<int, std::string> species;
+  std::string metadata_source;
+  std::string source_units_style;
+  std::string source_time_unit;
+  std::optional<double> source_timestep;
 };
 
 class ITrajectoryReader {
@@ -58,15 +64,20 @@ public:
 class ReaderRegistry {
 public:
   using Factory = std::function<std::unique_ptr<ITrajectoryReader>(const std::string& path)>;
+  using ConfiguredFactory = std::function<std::unique_ptr<ITrajectoryReader>(
+      const std::string& path, const IniConfig* config)>;
 
   static ReaderRegistry& instance();
   void add(std::string format, Factory factory);
+  void add_configured(std::string format, ConfiguredFactory factory);
   std::unique_ptr<ITrajectoryReader> open(const std::string& format, const std::string& path) const;
+  std::unique_ptr<ITrajectoryReader> open(const std::string& format, const std::string& path,
+                                          const IniConfig* config) const;
 
 private:
   ReaderRegistry();
   mutable std::mutex mutex_;
-  std::map<std::string, Factory> factories_;
+  std::map<std::string, ConfiguredFactory> factories_;
 };
 
 } // namespace pilots

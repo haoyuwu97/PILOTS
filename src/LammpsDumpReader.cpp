@@ -9,7 +9,9 @@
 #include <string>
 #include <chrono>
 #include <thread>
+#include <unordered_set>
 
+#include "pilots/config/IniConfig.hpp"
 #include "pilots/core/Timestep.hpp"
 #include "pilots/util/Hash.hpp"
 #include "pilots/util/Parse.hpp"
@@ -35,6 +37,63 @@ bool parse_finite_coordinate(std::string_view token, double& value) {
 
 struct NeedMoreData {};
 
+ReaderMetadata declared_metadata(const IniConfig& config) {
+  const std::string section = "lammps_metadata";
+  config.require_unique_keys(section);
+  config.require_unique_keys("lammps_species");
+  for (const auto& [name, value] : config.section(section)) {
+    if (name != "units" && name != "timestep" && name != "model_id" &&
+        name != "parent_id" && name != "protocol_id") {
+      throw die("unknown [lammps_metadata] key '" + name + "'");
+    }
+  }
+  auto is_token = [](const std::string& value) {
+    return !value.empty() && std::all_of(value.begin(), value.end(), [](unsigned char c) {
+      return c >= '!' && c <= '~';
+    });
+  };
+  auto identifier = [&](const char* name) {
+    auto value = config.get_string(section, name);
+    if (!is_token(value)) throw die(std::string(name) + " must be a nonempty printable ASCII token");
+    return value;
+  };
+
+  ReaderMetadata metadata;
+  metadata.metadata_source = "run_config";
+  metadata.source_units_style = config.get_string(section, "units");
+  if (metadata.source_units_style != "real" && metadata.source_units_style != "metal") {
+    throw die("[lammps_metadata] units must be real or metal");
+  }
+  metadata.source_length_unit = "angstrom";
+  metadata.analysis_length_unit = "angstrom";
+  metadata.coordinates = "unwrapped_cartesian";
+  const bool real_units = metadata.source_units_style == "real";
+  metadata.source_time_unit = real_units ? "fs" : "ps";
+  const double native_dt = config.get_double(section, "timestep");
+  const double seconds = native_dt * (real_units ? 1e-15 : 1e-12);
+  if (!std::isfinite(seconds) || !(seconds > 0)) {
+    throw die("[lammps_metadata] timestep must convert to finite positive seconds");
+  }
+  metadata.source_timestep = native_dt;
+  metadata.step_seconds = seconds;
+  metadata.model_id = identifier("model_id");
+  metadata.parent_id = identifier("parent_id");
+  metadata.protocol_id = identifier("protocol_id");
+
+  std::unordered_set<std::string> labels;
+  for (const auto& [key, label] : config.section("lammps_species")) {
+    int type = 0;
+    if (!parse_int(key, type) || type <= 0) throw die("invalid [lammps_species] atom type '" + key + "'");
+    if (!is_token(label) || label.find_first_of(",;") != std::string::npos) {
+      throw die("invalid species label '" + label + "' for type " + key);
+    }
+    if (!metadata.species.emplace(type, label).second) throw die("duplicate species type " + key);
+    if (!labels.insert(label).second) throw die("duplicate species label '" + label + "'");
+  }
+  if (metadata.species.empty()) throw die("[lammps_species] requires at least one atom type");
+  return metadata;
+}
+
 } // namespace
 
 LammpsDumpReader::LammpsDumpReader(const std::string& path)
@@ -45,10 +104,13 @@ LammpsDumpReader::LammpsDumpReader(const std::string& path)
   ifs_.exceptions(std::ios::badbit);
 }
 
+LammpsDumpReader::LammpsDumpReader(const std::string& path, const IniConfig& config)
+    : LammpsDumpReader(path) {
+  metadata_ = declared_metadata(config);
+}
+
 const ReaderMetadata& LammpsDumpReader::metadata() const {
-  // A LAMMPS dump header has no physical unit or parent/model declaration.
-  static const ReaderMetadata metadata;
-  return metadata;
+  return metadata_;
 }
 
 std::size_t LammpsDumpReader::count_frames() const {
@@ -202,7 +264,10 @@ bool LammpsDumpReader::next(Frame& frame) {
         // Update per-frame presence flags (based on the validated header schema).
         frame.has_type = (col_.type >= 0);
         frame.has_mol  = (col_.mol >= 0);
-        frame.species_labels = nullptr;  // Native dumps carry numeric atom types.
+        frame.species_labels = metadata_.species.empty() ? nullptr : &metadata_.species;
+        if (frame.species_labels && !frame.has_type) {
+          throw die("lammps_metadata_v1 requires an ATOMS type column");
+        }
 
         // Callers may pass a fresh Frame on any step. Reuse existing storage
         // and restore canonical first-frame metadata when switching buffers.
@@ -276,6 +341,11 @@ bool LammpsDumpReader::next(Frame& frame) {
             } else if (col_idx == col_.type) {
               if (!parse_int(tok, type)) {
                 throw die("failed to parse type at timestep " + std::to_string(frame.timestep));
+              }
+              // Later frames already verify each type against its original atom ID.
+              if (first_frame_ && frame.species_labels && !metadata_.species.contains(type)) {
+                throw die("undeclared species type " + std::to_string(type) + " at timestep " +
+                          std::to_string(frame.timestep));
               }
             } else if (col_idx == col_.mol) {
               if (!parse_int(tok, mol)) {

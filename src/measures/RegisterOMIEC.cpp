@@ -408,7 +408,7 @@ public:
       ofs << "# selection_b: " << sel_b_.name << " (n=" << sel_b_.idx.size() << ")\n";
       ofs << "# same_selection: " << (same_sel_ ? 1 : 0) << "\n";
       ofs << "# r_cut: " << std::setprecision(17) << opt_.r_cut << "\n";
-      ofs << "# dt: " << std::setprecision(17) << dt_ << " (seconds per timestep)\n";
+      ofs << "# dt: " << std::setprecision(17) << dt_ << " (time per integration step, unit in results index run.dt_unit)\n";
       ofs << "# frame_range: [" << opt_.range.frame_start << ", " << opt_.range.frame_end << "]\n";
       ofs << "# columns: frame  timestep  time  mean_cn  std_cn  bound_fraction  total_contacts\n";
       for (const auto& r : rows_) {
@@ -539,7 +539,7 @@ public:
       ofs << "# selection_b: " << sel_b_.name << " (n=" << sel_b_.idx.size() << ")\n";
       ofs << "# same_selection: " << (same_sel_ ? 1 : 0) << "\n";
       ofs << "# r_cut: " << std::setprecision(17) << opt_.r_cut << "\n";
-      ofs << "# dt: " << std::setprecision(17) << dt_ << " (seconds per timestep)\n";
+      ofs << "# dt: " << std::setprecision(17) << dt_ << " (time per integration step, unit in results index run.dt_unit)\n";
       ofs << "# lag_stride: " << opt_.lag.lag_stride << ", max_lag_frames: " << opt_.lag.max_lag_frames
           << ", origin_stride: " << opt_.lag.origin_stride << "\n";
       ofs << "# frame_range: [" << opt_.range.frame_start << ", " << opt_.range.frame_end << "]\n";
@@ -678,7 +678,7 @@ public:
     if (range_.dry_run || !started_) return;
     util::atomic_write_text(output_path_, [&](std::ostream& ofs) {
       ofs << "# PILOTS: box-length and swelling statistics\n";
-      ofs << "# dt: " << std::setprecision(17) << dt_ << " (seconds per timestep)\n";
+      ofs << "# dt: " << std::setprecision(17) << dt_ << " (time per integration step, unit in results index run.dt_unit)\n";
       ofs << "# frame_range: [" << range_.frame_start << ", " << range_.frame_end << "]\n";
       ofs << "# reference_lengths: " << std::setprecision(17) << ref_lx_ << ' ' << ref_ly_ << ' ' << ref_lz_ << "\n";
       ofs << "# reference_volume: " << std::setprecision(17) << ref_volume_ << "\n";

@@ -656,7 +656,7 @@ private:
     ofs << "# q_values: " << join_doubles(q_values_) << "\n";
     ofs << "# lag_stride: " << opt_.lag.lag_stride << ", max_lag_frames: " << opt_.lag.max_lag_frames
         << ", origin_stride: " << opt_.lag.origin_stride << "\n";
-    ofs << "# dt: " << std::setprecision(17) << dt_ << " (seconds per timestep)\n";
+    ofs << "# dt: " << std::setprecision(17) << dt_ << " (time per integration step, unit in results index run.dt_unit)\n";
     ofs << "# columns: lag  time  q  f_qt  fs_qt  fd_qt  sem_f_qt  count_origins  mean_dtimestep\n";
   }
 };
@@ -838,7 +838,7 @@ private:
     ofs << "# lag_stride: " << opt_.lag.lag_stride << ", max_lag_frames: " << opt_.lag.max_lag_frames
         << ", origin_stride: " << opt_.lag.origin_stride << "\n";
     ofs << "# dr: " << std::setprecision(17) << opt_.dr << ", r_max: " << std::setprecision(17) << opt_.r_max << "\n";
-    ofs << "# dt: " << std::setprecision(17) << dt_ << " (seconds per timestep)\n";
+    ofs << "# dt: " << std::setprecision(17) << dt_ << " (time per integration step, unit in results index run.dt_unit)\n";
     ofs << "# columns: lag  time  r_lo  r_hi  r  " << ((opt_.mode == Mode::Self) ? "gs_rt" : "gd_rt")
         << "  count_origins  mean_dtimestep\n";
   }

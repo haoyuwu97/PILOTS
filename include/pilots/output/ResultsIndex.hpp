@@ -277,7 +277,13 @@ inline void write_results_json(const fs::path& out_path, const ResultsIndex& idx
         << "      \"model_id\": " << nullable(metadata.model_id) << ",\n"
         << "      \"parent_id\": " << nullable(metadata.parent_id) << ",\n"
         << "      \"protocol_id\": " << nullable(metadata.protocol_id) << ",\n"
-        << "      \"step_seconds\": ";
+        << "      \"metadata_source\": " << nullable(metadata.metadata_source) << ",\n"
+        << "      \"source_units_style\": " << nullable(metadata.source_units_style) << ",\n"
+        << "      \"source_time_unit\": " << nullable(metadata.source_time_unit) << ",\n"
+        << "      \"source_timestep\": ";
+    if (metadata.source_timestep) ofs << std::setprecision(17) << *metadata.source_timestep;
+    else ofs << "null";
+    ofs << ",\n      \"step_seconds\": ";
     if (metadata.step_seconds) ofs << std::setprecision(17) << *metadata.step_seconds;
     else ofs << "null";
     ofs << ",\n      \"species\": {";

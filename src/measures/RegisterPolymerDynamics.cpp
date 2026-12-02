@@ -371,7 +371,7 @@ private:
       ofs << "# min_pairs_per_bin: " << opt_.corr.min_pairs_per_bin << "\n";
       ofs << "# bin_merge: " << (opt_.corr.bin_merge ? 1 : 0) << "\n";
     }
-    ofs << "# dt: " << std::setprecision(17) << opt_.corr.dt << " (seconds per timestep)\n";
+    ofs << "# dt: " << std::setprecision(17) << opt_.corr.dt << " (time per integration step, unit in results index run.dt_unit)\n";
     ofs << "# selection: " << sel_.name << " (n=" << sel_.idx.size() << ")\n";
     ofs << "# n_chains: " << chains_.n_chains() << "\n";
     ofs << "# remove_drift: " << (opt_.remove_drift ? 1 : 0)
@@ -723,7 +723,7 @@ private:
       ofs << "# min_pairs_per_bin: " << opt_.corr.min_pairs_per_bin << "\n";
       ofs << "# bin_merge: " << (opt_.corr.bin_merge ? 1 : 0) << "\n";
     }
-    ofs << "# dt: " << std::setprecision(17) << opt_.corr.dt << " (seconds per timestep)\n";
+    ofs << "# dt: " << std::setprecision(17) << opt_.corr.dt << " (time per integration step, unit in results index run.dt_unit)\n";
     ofs << "# selection: " << sel_.name << " (n=" << sel_.idx.size() << ")\n";
     ofs << "# n_ordered_chains: " << chains_.n_chains() << "\n";
     ofs << "# p_values: " << join_ints(p_values_) << "\n";

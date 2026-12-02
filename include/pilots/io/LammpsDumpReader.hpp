@@ -24,6 +24,8 @@ public:
   // NOTE: Only columns explicitly present in the dump header are available.
   // Measures must explicitly require the fields they need; missing fields should trigger an error.
   explicit LammpsDumpReader(const std::string& path);
+  // Apply a versioned, explicitly supplied native LAMMPS metadata declaration.
+  LammpsDumpReader(const std::string& path, const IniConfig& config);
 
   // Follow mode: if enabled, next(frame) will block and wait for additional data when reaching EOF.
   // Useful for reading a dump file while LAMMPS is still writing it.
@@ -81,6 +83,8 @@ public:
   void seek_offset(std::uint64_t off);
 
 private:
+  ReaderMetadata metadata_;
+
   struct ColSpec {
     int id = -1;
     int type = -1;

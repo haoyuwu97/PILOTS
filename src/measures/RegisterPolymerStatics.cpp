@@ -215,7 +215,7 @@ private:
     ofs << "# PILOTS: polymer size observables <Rg^2>, <Rg>, <Ree^2>, <Ree>\n";
     ofs << "# selection: " << sel_.name << " (n=" << sel_.idx.size() << ")\n";
     ofs << "# n_ordered_chains: " << chains_.n_chains() << "\n";
-    ofs << "# dt: " << std::setprecision(17) << opt_.dt << " (seconds per timestep)\n";
+    ofs << "# dt: " << std::setprecision(17) << opt_.dt << " (time per integration step, unit in results index run.dt_unit)\n";
     ofs << "# frame_range: [" << opt_.frame_start << ", " << opt_.frame_end << "]\n";
     ofs << "# components_mask: " << opt_.diag_mask << " (xx=1,yy=2,zz=4)\n";
     ofs << "# dimensions: " << count_diag_dims(opt_.diag_mask) << "\n";

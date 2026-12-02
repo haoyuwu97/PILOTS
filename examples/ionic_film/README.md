@@ -6,9 +6,10 @@ Run the installed CLI from the repository root.
 
 ```sh
 pilots --config examples/ionic_film/film.ini
+pilots --config examples/ionic_film/native.ini
 ```
 
-The ion type mapping is declared in `film.frames`. The configuration selects the names `cation` and `anion`, which map to local type codes 3 and 7. The reader converts lengths to Å before either measure runs.
+Both configurations select `cation` and `anion`, local type codes 3 and 7. The portable file declares its own species and length unit of nm. The native example reads `reference.dump` in Å and declares the four numeric type labels and the LAMMPS timestep in `native.ini`. Its `metal` timestep of 0.2 ps corresponds to `2e-13` s per integration step. Compare the tables in `results/` and `native-results/` and the source declarations in each `results.json`.
 
 **Coordination.** A 1.75 Å cutoff counts two, two and one unlike-ion contacts at steps 100, 105 and 115. The mean number of anion neighbors per cation is 5/6. One pair crosses the periodic x face. For the other, adding the tilted box vector (2, 16, 0) Å puts the anion 0.3 Å from its cation in the first frame. The `coordination` column of `results/contact.dat` reaches 1/2 at 0.875 Å and 5/6 at 1.75 Å.
 

@@ -125,9 +125,19 @@ public:
     return it->second;
   }
 
+  // Existing sections can retain their last-key-wins semantics. Versioned
+  // schemas can require one unambiguous declaration for each physical field.
+  void require_unique_keys(const std::string& section) const {
+    const auto it = first_duplicate_.find(section);
+    if (it != first_duplicate_.end()) {
+      throw std::runtime_error(err_prefix_() + "duplicate key '" + it->second + "' in [" + section + "]");
+    }
+  }
+
 private:
   std::filesystem::path file_;
   std::unordered_map<std::string, std::unordered_map<std::string, std::string>> data_;
+  std::unordered_map<std::string, std::string> first_duplicate_;
 
   static std::string trim_(std::string s) {
     auto is_ws = [](unsigned char ch) { return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'; };
@@ -225,7 +235,9 @@ private:
         throw std::runtime_error(err_prefix_() + "key outside any section at line " + std::to_string(lineno) + ": " + key);
       }
 
-      data_[section][key] = val;
+      if (!data_[section].insert_or_assign(key, std::move(val)).second) {
+        first_duplicate_.try_emplace(section, key);
+      }
     }
   }
 };

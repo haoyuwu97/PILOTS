@@ -44,7 +44,7 @@ Try the [simple-liquid coordination example](examples/simple_liquid/README.md) t
 
 The [nonconducting-polymer MSD example](examples/nonconducting_polymer/README.md) shows how irregularly spaced frames contribute to displacement estimates at different physical lags. [Trajectory time and lag support](docs/sphinx/source/trajectory-time.rst)
 
-The [ionic film example](examples/ionic_film/README.md) uses named species to reproduce a contact count across two input representations.
+The [ionic film example](examples/ionic_film/README.md) reproduces a contact count and a displacement history in two formats. Its native LAMMPS configuration records the unit style, timestep, atom-type names, model, parent and protocol in the results index.
 
 ## Python Wrapper (`pilotsio`)
 

@@ -35,6 +35,62 @@ simulation boundary settings before exporting the trajectory again. A general
 triclinic trajectory requires a consistent transformation of both the cell and
 Cartesian vector data to the supported representation.
 
+Declaring native units, species and trajectory provenance
+--------------------------------------------------------
+
+Select ``input_format = lammps_metadata_v1`` to analyze a native dump with
+the unit style and timestep from the simulation input and the atom-type labels
+from its matching topology. Keep the model, morphology parent and protocol
+identifiers with the run configuration. The versioned reader reuses the native
+streaming and checkpoint paths. A runnable example is provided in
+``examples/ionic_film/native.ini``.
+
+.. code-block:: ini
+
+   [general]
+   input = reference.dump
+   input_format = lammps_metadata_v1
+
+   [lammps_metadata]
+   units = metal
+   timestep = 0.2
+   model_id = ionic-film-fixture-v1
+   parent_id = prescribed-slab
+   protocol_id = translated-cations
+
+   [lammps_species]
+   3 = cation
+   7 = anion
+   11 = matrix
+   20 = solvent
+
+   [groups]
+   mobile = species:cation
+
+Supply the duration of one integration step in the stated unit style.
+LAMMPS ``real`` uses femtoseconds and ``metal`` uses picoseconds. Both use Å
+for length. PILOTS reports the time axis in seconds and retains the original
+box length unit. Other numeric dump fields, including velocities, remain in
+their source units. Consult the
+`LAMMPS unit conventions <https://docs.lammps.org/units.html>`_ when
+interpreting measures that use these fields. The adapter accepts the two unit
+styles listed here. Split input where the timestep, model, atom typing or
+trajectory history changes.
+
+One case-sensitive label is required for every atom type that appears. A label
+identifies a single numeric type, so a molecule with multiple atom types may
+need a group combining several labels. Obtain the dictionary and identifiers
+from the matching source records. A complete but incorrectly assigned
+dictionary can pass the type-coverage check.
+
+The result records the declaration source, original unit style and timestep,
+seconds per step, atom-type mapping and trajectory identifiers in
+``run.reader_metadata``. Include the source input and topology checksums when
+handing off molecular data. The existing ``lammps`` format remains available for
+files with unknown provenance. In that mode recover any physical time unit
+from the original run configuration. Earlier text table headers can say
+``seconds per timestep`` even when the results index lists ``simulation_time``.
+
 Distances and contacts
 ----------------------
 

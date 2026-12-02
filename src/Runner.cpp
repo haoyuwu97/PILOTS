@@ -688,19 +688,23 @@ int Runner::run_impl_(bool validate_only) {
   const auto state_config_hash = wants_checkpoint ? checkpoint_config_hash(cfg_) : 0;
 
   // --- Reader ---
-  auto input_reader = ReaderRegistry::instance().open(input_format, input_path.string());
+  auto input_reader = ReaderRegistry::instance().open(input_format, input_path.string(), &cfg_);
   auto& reader = *input_reader;
   // A declared integration step uses seconds. Untyped inputs require the
   // original user-supplied general.dt in the caller's simulation time units.
   const auto& reader_metadata = reader.metadata();
-  const double dt = reader_metadata.step_seconds && !cfg_.has_key("general", "dt")
-      ? *reader_metadata.step_seconds
-      : cfg_.get_double("general", "dt");
+  const double dt = reader_metadata.step_seconds ? *reader_metadata.step_seconds : cfg_.get_double("general", "dt");
   if (!(dt > 0.0) || !std::isfinite(dt)) {
-    throw std::runtime_error("general.dt must be finite and positive");
+    throw std::runtime_error("the integration timestep (general.dt or reader step_seconds) must be finite and positive");
   }
-  if (reader_metadata.step_seconds && dt != *reader_metadata.step_seconds) {
-    throw std::runtime_error("general.dt disagrees with integration step_seconds declared by the trajectory reader");
+  if (reader_metadata.step_seconds && cfg_.has_key("general", "dt")) {
+    // Native unit conversion and direct parsing in seconds can round to
+    // adjacent doubles. The reader declaration defines the analysis scale.
+    const double configured_dt = cfg_.get_double("general", "dt");
+    if (!std::isfinite(configured_dt) || !(configured_dt > 0.0) ||
+        (configured_dt != dt && std::nextafter(configured_dt, dt) != dt)) {
+      throw std::runtime_error("general.dt disagrees with integration step_seconds declared by the trajectory reader");
+    }
   }
 
   if (wants_checkpoint && !reader.supports_checkpoint()) {

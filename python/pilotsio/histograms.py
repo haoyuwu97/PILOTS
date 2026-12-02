@@ -52,15 +52,11 @@ def _rows(mapping, type_ids, species):
     return [[index[value] for value in groups[s]] for s in species]
 
 
-def _read(z, mapping, species, cells, frames):
+def _common_arrays(z, mapping, species, frames):
     import numpy as np
 
     names = _members(z)
     _require(all(n.endswith(".npy") for n in names), "invalid NPZ member")
-    for stem in ("raw_counts_", "raw_z_edges_"):
-        _require({n for n in names if n.startswith(stem)} ==
-                 {f"{stem}{i}.npy" for i in range(frames)}, "wrong frame keys: " + stem)
-
     def array(key, kinds):
         name = key + ".npy"
         _require(name in names, "missing array " + key)
@@ -93,6 +89,17 @@ def _read(z, mapping, species, cells, frames):
     lo, size = box("box_lo"), box("box_L")
     _require(np.all(size > 0) and np.isfinite(lo + size).all() and
              np.all(lo + size > lo), "invalid box dimensions")
+    return names, array, geometry, steps, ids, rows, lo, size
+
+
+def _read(z, mapping, species, cells, frames):
+    import numpy as np
+
+    names, array, geometry, steps, ids, rows, lo, size = _common_arrays(z, mapping, species, frames)
+    for stem in ("raw_counts_", "raw_z_edges_"):
+        _require({n for n in names if n.startswith(stem)} ==
+                 {f"{stem}{i}.npy" for i in range(frames)}, "wrong frame keys: " + stem)
+
     edges = geometry("raw_z_edges_0")
     _require(edges.ndim == 1 and edges.size > cells and
              np.all(edges[1:] > edges[:-1]) and
@@ -127,6 +134,13 @@ def _read(z, mapping, species, cells, frames):
 def export_counts(archive, prefix, output, *, source_sha256, species, parent_id,
                   model_id, protocol_id, dt_fs, cells, expected_frames, length_unit):
     """Write a new JSON file and return its Path. Clock, units and IDs are caller declarations."""
+    return _export(archive, prefix, output, source_sha256, species, parent_id,
+                   model_id, protocol_id, dt_fs, cells, expected_frames, length_unit,
+                   _read, "pilotsio.raw_z_counts.v1")
+
+
+def _export(archive, prefix, output, source_sha256, species, parent_id, model_id,
+            protocol_id, dt_fs, cells, expected_frames, length_unit, read, schema):
     _require(_name(prefix) and "\\" not in prefix and
              all(p not in ("", ".", "..") for p in prefix.split("/")), "invalid prefix")
     _require(all(_name(s) for s in (parent_id, model_id, protocol_id)), "missing identity")
@@ -156,9 +170,9 @@ def export_counts(archive, prefix, output, *, source_sha256, species, parent_id,
             _require({mapping_name, data_name} <= _members(outer), "missing histogram member")
             mapping = json.loads(outer.read(mapping_name).decode("utf-8"), object_pairs_hook=_object)
             with zipfile.ZipFile(io.BytesIO(outer.read(data_name))) as z:
-                obj = _read(z, mapping, species, cells, expected_frames)
+                obj = read(z, mapping, species, cells, expected_frames)
 
-    obj.update(schema="pilotsio.raw_z_counts.v1", species=list(species),
+    obj.update(schema=schema, species=list(species),
                parent_id=parent_id, model_id=model_id, protocol_id=protocol_id,
                dt_fs=float(dt_fs), length_unit=length_unit, source_prefix=prefix,
                source_sha256=source_sha256)

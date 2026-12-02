@@ -285,3 +285,24 @@ Each ratio divides the sample's mean region concentration by its mean
 complement concentration, both in mol/m³. Zero numerator gives zero. Zero
 denominator rejects the reduction. Occupancy ratios alone cannot establish
 equilibrium, free energies or independent sampling uncertainty.
+
+### Folded depth counts
+
+The NumPy adapter `pilotsio.folded.export_blocks(archive, prefix, output, ...)`
+uses the same ZIP, species, fixed orthogonal box, clock, source digest and
+identity declarations as `export_counts`. Replace `cells` with
+`expected_bins`, `block_size` and `fold_coordinate`. The latter must exactly
+match the mapping's axis definition, including reference and orientation.
+The producer is responsible for this definition. PILOTS cannot verify the
+fold from counts alone. It reads `fold_counts` [frame, type, bin] and uniform
+`fold_edges_fraction` from 0 to 1. Counts by type must conserve inventory
+across frames. The adapter holds the compact arrays for one system in memory.
+
+Output `pilotsio.folded_blocks.v1` is a new UTF-8 JSON file with sorted
+keys. `counts[b][s][i]` sums counts for bin i of `species[s]` over
+`steps[b*block_size:(b+1)*block_size]`. `inventory[s]` is the per-frame
+total. Only whole blocks are accepted. Steps increase and may be unevenly
+spaced. A count sum gives equal weight to each saved frame. The complete
+step list, step duration in fs, fractional edges and box volume in Å³ are
+included. Block sums lose within-block timing and cannot recover individual
+particle histories. See `tests/installed_folded.py` for a runnable example.

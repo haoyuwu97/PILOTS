@@ -347,10 +347,39 @@ exclude the end index. Samples have equal weight regardless of time gaps.
 Within each layer the algorithm splits the observed mass using exact integer
 bin overlaps, assuming uniform density inside each source bin. Whole-device
 mean concentrations in mol/m³ and thicknesses in nm are required inputs.
-The result preserves each species' observed fraction in each layer. The
+By default the result preserves each species' observed fraction in each layer. The
 optional uniform fraction from 0 to 1 mixes the profile with its own layer
 mean. Zero cells stay zero by default. An empty layer stays empty even with
 mixing. Original window count sums, steps and model identities accompany
 the projected concentrations. These are conditional initial profiles without
 lateral information, transport coefficients or thermodynamic calibration.
 Run `python -I tests/installed_layers.py` from this directory after installing.
+
+To reuse the measured depth distribution with externally supplied inventories,
+add `first_layer_fraction` to the Python arguments or CLI config.
+
+```python
+cfg.update(first_layer_fraction={"X":0.25, "Y":0.5},
+           empty_layer_policy="uniform")
+result = project(doc, **cfg)
+```
+
+Specify one finite fraction in [0, 1] per species for `layer_names[0]`
+after orientation. The second layer receives the complement. Each layer's
+observed profile is rescaled to the assigned inventory before mixing with
+its new layer mean. Whole-device means are unchanged.
+
+The default policy `"error"` rejects a positive allocation to an empty
+source layer even at full mixing. Select `"uniform"` explicitly to fill
+that species uniformly in the layer. Select `"interface"` to place the
+entire allocation in the last cell of the first layer or the first cell
+of the second. The assumed width and resulting concentration then depend
+on the target grid spacing. Mixing applies only to layers with observed
+counts. A zero allocation always gives zero.
+When an allocation is supplied, the result includes
+`observed_first_layer_fraction`, `first_layer_fraction`,
+`empty_layer_policy` and `empty_source_layers`. Each empty entry records
+`species`, `layer` and whether `fallback_used` supplied positive mass.
+The digest and steps describe the shape source only. Record the origin of
+external fractions separately. Using a later observation as the allocation
+conditions the result on that observation.

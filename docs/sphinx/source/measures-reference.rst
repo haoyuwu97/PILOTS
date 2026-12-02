@@ -814,6 +814,43 @@ These measures share the same slab-analysis transform used by ``profile1d``:
 * ``halfcell_fold`` folds a periodic electrolyte / OMIEC / electrolyte cell into a single
   reservoir-to-slab half-cell.
 
+**Frame statistics and missing values**
+
+For the three insertion profiles below, point estimates pool the counts and
+Boltzmann weights in each bin across frames before taking ratios and logs.
+If reservoir normalization is on, the reference is a mean of the corresponding
+pooled bin factors in the reservoir. The conditional reference excludes bins
+without accessible trials. With normalization off, each reference is one.
+
+Each ``*_sem`` column uses the corresponding observable in each of the
+:math:`M` analyzed frames, with each frame's own reservoir reference.
+PILOTS updates the mean and sum of squared deviations online and reports
+
+.. math::
+
+   \mathrm{SEM}_{\rm frame} =
+   \sqrt{\frac{\sum_{t=1}^M (x_t-\bar x)^2}{M(M-1)}}.
+
+This calculation uses equal frame weights. It makes no correction for time
+correlation or drift and does not propagate uncertainty through a pooled ratio
+or log. For that inference, use joint time blocks spanning the sample and
+reference bins, and recompute the pooled estimator in each resample. Repeated
+spatial grid points provide no additional independent histories.
+
+* A fully blocked bin has zero accessibility and total factor. With a positive
+  reference, the zero relative factors count toward their frame SEMs. Their
+  negative logs are positive infinity on the sampled grid. The conditional
+  factor is undefined when no trial is accessible.
+* Undefined quantities use NaN. This includes ratios to a zero or invalid
+  reference, their logs, and disabled refinement diagnostics.
+* An SEM is NaN for fewer than two frames, a nonfinite point estimate, or a
+  nonfinite observable in any frame. A finite pooled log can have a NaN SEM.
+  A zero SEM for a constant finite series gives no guarantee of convergence.
+
+The output columns retain their names and order. Older builds omitted some
+zero factors and wrote zero for insufficient support. Recompute affected
+profiles from the trajectory. Pooled counts alone cannot recover frame SEMs.
+
 ``accessibility_profile`` / ``probe_accessibility_profile``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -855,7 +892,7 @@ These measures share the same slab-analysis transform used by ``profile1d``:
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Meaning**
-  Mode-A-style decomposition into hard accessibility and conditional charge-off
+  Decomposition into hard accessibility and conditional charge-off
   insertion over the accessible region.
 
 .. math::
@@ -873,7 +910,11 @@ These measures share the same slab-analysis transform used by ``profile1d``:
 **Outputs**
   Reservoir-referenced hard, conditional, and full charge-off insertion factors;
   corresponding free-energy profiles; SEM estimates from the per-frame distribution;
-  and a conditional/full identity residual for audit.
+  and a conditional/full identity residual for audit. The identity above
+  applies to absolute factors. Separately averaged reservoir factors need
+  not obey it. The residual uses the absolute local factors only.
+  Use a finite positive inverse energy for ``beta``. The accessibility
+  profile's ``minus_log_h_rel`` is dimensionless.
 
 Anisotropy, geometry, dynamic heterogeneity, and local structure
 ----------------------------------------------------------------

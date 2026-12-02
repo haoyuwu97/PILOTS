@@ -132,6 +132,8 @@ if(BUILD_TESTING)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/projected_map.py" "$<TARGET_FILE:pilots>")
     add_test(NAME projected_accessibility COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/projected_accessibility.py" "$<TARGET_FILE:pilots>")
+    add_test(NAME insertion_support COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/insertion_support.py" "$<TARGET_FILE:pilots>")
     add_test(NAME nonconducting_polymer_msd COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/nonconducting_polymer.py" "$<TARGET_FILE:pilots>")
     add_test(NAME trajectory_time_support COMMAND "${Python3_EXECUTABLE}"

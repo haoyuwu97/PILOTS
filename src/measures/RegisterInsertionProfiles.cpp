@@ -51,12 +51,30 @@ inline bool frame_in_range(std::size_t frame_index, const RangeOptions& opt) {
   return true;
 }
 
-inline double sem_from_sums(double sum, double sumsq, std::size_t n) {
-  if (n < 2) return 0.0;
-  const double mean = sum / static_cast<double>(n);
-  const double sample_var = std::max(0.0, (sumsq - static_cast<double>(n) * mean * mean)
-                                              / static_cast<double>(n - 1));
-  return std::sqrt(sample_var / static_cast<double>(n));
+constexpr double missing = std::numeric_limits<double>::quiet_NaN();
+constexpr const char* sem_method =
+    "Uncorrected frame SEM (sample SD / sqrt(n_frames)). No correction for time correlation "
+    "or propagation of uncertainty through pooled ratios or free energies.";
+constexpr const char* sem_missing =
+    "SEM is NaN unless at least two frames contribute and the observable is finite in every frame. "
+    "Zero factors count, with +inf for their negative logs. Undefined values and disabled diagnostics are NaN.";
+
+inline double relative_factor(double value, double ref) {
+  if (!std::isfinite(value) || value < 0.0 || !std::isfinite(ref) || ref <= 0.0) return missing;
+  const double ratio = value / ref;
+  return std::isfinite(ratio) ? ratio : missing;
+}
+
+inline double minus_log_factor(double factor, double beta = 1.0) {
+  if (factor == 0.0) return std::numeric_limits<double>::infinity();
+  if (!(factor > 0.0) || !std::isfinite(factor)) return missing;
+  return -std::log(factor) / beta;
+}
+
+// The identity audits the absolute factors, independently of reservoir normalization.
+inline double identity_residual(double h, double total, double cond, double beta) {
+  const double ratio = relative_factor(total, h * cond);
+  return ratio > 0.0 ? minus_log_factor(ratio, beta) : missing;
 }
 
 enum class PairEnergyModel {
@@ -256,7 +274,7 @@ FrameInsertionStats evaluate_insertion_frame(const Frame& frame,
     throw std::runtime_error("insertion-profile evaluation requires samples_plane >= 1 and samples_axis >= 1");
   }
   if (opt.probe_radius < 0.0) throw std::runtime_error("probe_radius must be >= 0");
-  if (opt.beta <= 0.0) throw std::runtime_error("beta must be > 0");
+  if (!std::isfinite(opt.beta) || opt.beta <= 0.0) throw std::runtime_error("beta must be finite and > 0");
 
   const SlabFrameTransform tf = make_slab_frame_transform(frame, anchor_sel, opt.slab);
   const std::size_t branches = opt.slab.halfcell_fold ? 2 : 1;
@@ -323,17 +341,14 @@ FrameInsertionStats evaluate_insertion_frame(const Frame& frame,
     out.n_total[b] = n_total;
     out.n_access[b] = n_access;
     out.weight_sum[b] = weight_sum;
-    out.h[b] = (n_total > 0) ? (static_cast<double>(n_access) / static_cast<double>(n_total)) : 0.0;
-    out.total_mean[b] = (n_total > 0) ? (weight_sum / static_cast<double>(n_total)) : 0.0;
-    out.cond_mean[b] = (n_access > 0) ? (weight_sum / static_cast<double>(n_access)) : 0.0;
+    out.h[b] = (n_total > 0) ? (static_cast<double>(n_access) / static_cast<double>(n_total)) : missing;
+    out.total_mean[b] = (n_total > 0) ? (weight_sum / static_cast<double>(n_total)) : missing;
+    out.cond_mean[b] = (n_access > 0) ? (weight_sum / static_cast<double>(n_access)) : missing;
   }
   return out;
 }
 
 struct ReservoirFrameValues {
-  bool valid_h = false;
-  bool valid_total = false;
-  bool valid_cond = false;
   double h = 1.0;
   double total = 1.0;
   double cond = 1.0;
@@ -343,50 +358,45 @@ ReservoirFrameValues frame_reservoir_values(const FrameInsertionStats& s,
                                             const std::vector<std::size_t>& res_bins,
                                             const ReservoirReferenceOptions& opt) {
   ReservoirFrameValues out;
-  if (!opt.enabled) {
-    out.valid_h = true;
-    out.valid_total = true;
-    out.valid_cond = true;
-    out.h = 1.0;
-    out.total = 1.0;
-    out.cond = 1.0;
-    return out;
-  }
+  if (!opt.enabled) return out;
   out.h = average_over_bins(s.h, res_bins, nullptr);
-  out.valid_h = std::isfinite(out.h) && out.h > 0.0;
   out.total = average_over_bins(s.total_mean, res_bins, nullptr);
-  out.valid_total = std::isfinite(out.total) && out.total > 0.0;
   std::vector<unsigned char> cond_valid(s.cond_mean.size(), 0);
   for (std::size_t b = 0; b < s.cond_mean.size(); ++b) cond_valid[b] = (s.n_access[b] > 0) ? 1u : 0u;
   out.cond = average_over_bins(s.cond_mean, res_bins, &cond_valid);
-  out.valid_cond = std::isfinite(out.cond) && out.cond > 0.0;
   return out;
 }
 
+// Welford moments of equally weighted frame observables. Keep the finite
+// count for each bin so a missing frame cannot silently shrink the sample.
 struct StatsAccumulator {
-  std::vector<double> mean_sum;
-  std::vector<double> mean_sumsq;
-  std::vector<std::size_t> mean_n;
+  struct Moments {
+    std::size_t n = 0;
+    long double mean = 0.0L;
+    long double m2 = 0.0L;
+  };
+  std::vector<Moments> bins;
 
-  void resize(std::size_t n) {
-    mean_sum.assign(n, 0.0);
-    mean_sumsq.assign(n, 0.0);
-    mean_n.assign(n, 0);
-  }
+  void resize(std::size_t n) { bins.assign(n, Moments{}); }
 
   void add(std::size_t i, double x) {
     if (!std::isfinite(x)) return;
-    mean_sum[i] += x;
-    mean_sumsq[i] += x * x;
-    ++mean_n[i];
+    auto& m = bins[i];
+    const long double delta = x - m.mean;
+    ++m.n;
+    m.mean += delta / m.n;
+    m.m2 += delta * (x - m.mean);
   }
 
-  double mean(std::size_t i) const {
-    return (mean_n[i] > 0) ? (mean_sum[i] / static_cast<double>(mean_n[i])) : 0.0;
+  double mean(std::size_t i, std::size_t n_frames) const {
+    const auto& m = bins[i];
+    return m.n > 0 && m.n == n_frames ? static_cast<double>(m.mean) : missing;
   }
 
-  double sem(std::size_t i) const {
-    return sem_from_sums(mean_sum[i], mean_sumsq[i], mean_n[i]);
+  double sem(std::size_t i, std::size_t n_frames, double estimate) const {
+    const auto& m = bins[i];
+    if (!std::isfinite(estimate) || m.n < 2 || m.n != n_frames || !std::isfinite(m.m2)) return missing;
+    return static_cast<double>(std::sqrt(std::max(0.0L, m.m2) / (m.n - 1) / m.n));
   }
 };
 
@@ -442,6 +452,8 @@ public:
         "conv_absdiff", "conv_absdiff_sem", "conv_reldiff", "conv_reldiff_sem",
         "n_trials_total", "n_access_total", "n_samples_per_frame", "n_frames"};
     md.outputs.push_back(std::move(od));
+    md.params["sem_method"] = sem_method;
+    md.params["sem_missing"] = sem_missing;
     md.params["axis"] = axis1d_name(opt_.slab.axis);
     md.params["probe_radius"] = dstr(opt_.probe_radius);
     md.params["samples_plane"] = std::to_string(opt_.samples_plane);
@@ -492,11 +504,9 @@ public:
 
     const ReservoirFrameValues refvals = frame_reservoir_values(coarse, reservoir_bins_, opt_.reservoir);
     for (std::size_t b = 0; b < opt_.n_bins; ++b) {
-      if (refvals.valid_h && coarse.h[b] > 0.0) {
-        const double h_rel = coarse.h[b] / refvals.h;
-        h_rel_frame_.add(b, h_rel);
-        minus_log_h_rel_frame_.add(b, -std::log(h_rel));
-      }
+      const double h_rel = relative_factor(coarse.h[b], refvals.h);
+      h_rel_frame_.add(b, h_rel);
+      minus_log_h_rel_frame_.add(b, minus_log_factor(h_rel));
     }
     ++n_frames_;
   }
@@ -505,6 +515,8 @@ public:
     if (opt_.range.dry_run || !started_) return;
     util::atomic_write_text(output_path_, [&](std::ostream& ofs) {
       ofs << "# PILOTS: slab accessibility profile from probe insertion geometry\n";
+      ofs << "# sem_method: " << sem_method << "\n";
+      ofs << "# sem_missing: " << sem_missing << "\n";
       ofs << "# occluders: " << occluders_.name << " (n=" << occluders_.idx.size() << ")\n";
       if (have_anchor_) ofs << "# anchor: " << anchor_sel_.name << "\n";
       ofs << "# axis: " << axis1d_name(opt_.slab.axis)
@@ -522,15 +534,15 @@ public:
         }
         ofs << "\n";
       } else {
-        ofs << "# reservoir normalization: disabled (reported *_rel and mu_* use the absolute z-resolved means; *_res = 1)\n";
+        ofs << "# reservoir normalization: disabled (*_rel uses the absolute factor and *_res = 1)\n";
       }
       ofs << "# columns: bin coord_lo_frac coord_hi_frac coord_center_frac coord_center_mean h_mean h_sem h_res h_rel h_rel_sem minus_log_h_rel minus_log_h_rel_sem conv_absdiff conv_absdiff_sem conv_reldiff conv_reldiff_sem n_trials_total n_access_total n_samples_per_frame n_frames\n";
-      const double mean_D = (n_frames_ > 0) ? (mean_domain_length_ / static_cast<double>(n_frames_)) : 0.0;
+      const double mean_D = (n_frames_ > 0) ? (mean_domain_length_ / static_cast<double>(n_frames_)) : missing;
       std::vector<double> h_pooled(opt_.n_bins, 0.0);
       for (std::size_t b = 0; b < opt_.n_bins; ++b) {
         h_pooled[b] = (pooled_total_trials_[b] > 0)
             ? (static_cast<double>(pooled_access_trials_[b]) / static_cast<double>(pooled_total_trials_[b]))
-            : 0.0;
+            : missing;
       }
       const double h_res = opt_.reservoir.enabled ? average_over_bins(h_pooled, reservoir_bins_, nullptr) : 1.0;
       for (std::size_t b = 0; b < opt_.n_bins; ++b) {
@@ -538,9 +550,11 @@ public:
         const double hi_frac = static_cast<double>(b + 1) / static_cast<double>(opt_.n_bins);
         const double center_frac = 0.5 * (lo_frac + hi_frac);
         const double h_mean = h_pooled[b];
-        const double h_sem = h_frame_.sem(b);
-        const double h_rel = (std::isfinite(h_res) && h_res > 0.0) ? (h_mean / h_res) : std::numeric_limits<double>::quiet_NaN();
-        const double minus_log_h_rel = (std::isfinite(h_rel) && h_rel > 0.0) ? (-std::log(h_rel)) : std::numeric_limits<double>::infinity();
+        const double conv_abs = conv_abs_frame_.mean(b, n_frames_);
+        const double conv_rel = conv_rel_frame_.mean(b, n_frames_);
+        const double h_sem = h_frame_.sem(b, n_frames_, h_mean);
+        const double h_rel = relative_factor(h_mean, h_res);
+        const double minus_log_h_rel = minus_log_factor(h_rel);
         ofs << b << ' '
             << std::setprecision(17) << lo_frac << ' '
             << std::setprecision(17) << hi_frac << ' '
@@ -550,13 +564,13 @@ public:
             << std::setprecision(17) << h_sem << ' '
             << std::setprecision(17) << h_res << ' '
             << std::setprecision(17) << h_rel << ' '
-            << std::setprecision(17) << h_rel_frame_.sem(b) << ' '
+            << std::setprecision(17) << h_rel_frame_.sem(b, n_frames_, h_rel) << ' '
             << std::setprecision(17) << minus_log_h_rel << ' '
-            << std::setprecision(17) << minus_log_h_rel_frame_.sem(b) << ' '
-            << std::setprecision(17) << conv_abs_frame_.mean(b) << ' '
-            << std::setprecision(17) << conv_abs_frame_.sem(b) << ' '
-            << std::setprecision(17) << conv_rel_frame_.mean(b) << ' '
-            << std::setprecision(17) << conv_rel_frame_.sem(b) << ' '
+            << std::setprecision(17) << minus_log_h_rel_frame_.sem(b, n_frames_, minus_log_h_rel) << ' '
+            << std::setprecision(17) << conv_abs << ' '
+            << std::setprecision(17) << conv_abs_frame_.sem(b, n_frames_, conv_abs) << ' '
+            << std::setprecision(17) << conv_rel << ' '
+            << std::setprecision(17) << conv_rel_frame_.sem(b, n_frames_, conv_rel) << ' '
             << pooled_total_trials_[b] << ' '
             << pooled_access_trials_[b] << ' '
             << samples_per_bin_ << ' '
@@ -670,6 +684,8 @@ public:
           "n_trials_total", "n_access_total", "n_samples_per_frame", "n_frames"};
     }
     md.outputs.push_back(std::move(od));
+    md.params["sem_method"] = sem_method;
+    md.params["sem_missing"] = sem_missing;
     md.params["axis"] = axis1d_name(opt_.slab.axis);
     md.params["probe_radius"] = dstr(opt_.probe_radius);
     md.params["energy_model"] = pair_energy_model_name(opt_.energy_model);
@@ -714,7 +730,7 @@ public:
       pooled_weight_sum_[b] += coarse.weight_sum[b];
       h_frame_.add(b, coarse.h[b]);
       total_frame_.add(b, coarse.total_mean[b]);
-      if (coarse.n_access[b] > 0) cond_frame_.add(b, coarse.cond_mean[b]);
+      cond_frame_.add(b, coarse.cond_mean[b]);
       if (refined.has_value()) {
         const double absdiff = std::abs(refined->h[b] - coarse.h[b]);
         conv_abs_frame_.add(b, absdiff);
@@ -725,24 +741,16 @@ public:
 
     const ReservoirFrameValues refvals = frame_reservoir_values(coarse, reservoir_bins_, opt_.reservoir);
     for (std::size_t b = 0; b < opt_.n_bins; ++b) {
-      if (refvals.valid_h && coarse.h[b] > 0.0) {
-        const double h_rel = coarse.h[b] / refvals.h;
-        h_rel_frame_.add(b, h_rel);
-        mu_hard_frame_.add(b, -std::log(h_rel) / opt_.beta);
-      }
-      if (refvals.valid_total && coarse.total_mean[b] > 0.0) {
-        const double total_rel = coarse.total_mean[b] / refvals.total;
-        total_rel_frame_.add(b, total_rel);
-        mu_total_frame_.add(b, -std::log(total_rel) / opt_.beta);
-      }
-      if (refvals.valid_cond && coarse.n_access[b] > 0 && coarse.cond_mean[b] > 0.0) {
-        const double cond_rel = coarse.cond_mean[b] / refvals.cond;
-        cond_rel_frame_.add(b, cond_rel);
-        mu_cond_frame_.add(b, -std::log(cond_rel) / opt_.beta);
-      }
-      if (coarse.h[b] > 0.0 && coarse.total_mean[b] > 0.0 && coarse.n_access[b] > 0 && coarse.cond_mean[b] > 0.0) {
-        audit_frame_.add(b, -std::log(coarse.total_mean[b] / (coarse.h[b] * coarse.cond_mean[b])) / opt_.beta);
-      }
+      const double h_rel = relative_factor(coarse.h[b], refvals.h);
+      const double total_rel = relative_factor(coarse.total_mean[b], refvals.total);
+      const double cond_rel = relative_factor(coarse.cond_mean[b], refvals.cond);
+      h_rel_frame_.add(b, h_rel);
+      mu_hard_frame_.add(b, minus_log_factor(h_rel, opt_.beta));
+      total_rel_frame_.add(b, total_rel);
+      mu_total_frame_.add(b, minus_log_factor(total_rel, opt_.beta));
+      cond_rel_frame_.add(b, cond_rel);
+      mu_cond_frame_.add(b, minus_log_factor(cond_rel, opt_.beta));
+      audit_frame_.add(b, identity_residual(coarse.h[b], coarse.total_mean[b], coarse.cond_mean[b], opt_.beta));
     }
     ++n_frames_;
   }
@@ -754,6 +762,8 @@ public:
       ofs << "# mode: " << (mode_ == Mode::Conditional ? "conditional" : "total")
           << ", energy_model: " << pair_energy_model_name(opt_.energy_model)
           << ", beta: " << std::setprecision(17) << opt_.beta << "\n";
+      ofs << "# sem_method: " << sem_method << "\n";
+      ofs << "# sem_missing: " << sem_missing << "\n";
       ofs << "# occluders: " << occluders_.name << " (n=" << occluders_.idx.size() << ")\n";
       if (have_anchor_) ofs << "# anchor: " << anchor_sel_.name << "\n";
       if (opt_.reservoir.enabled) {
@@ -764,14 +774,14 @@ public:
         }
         ofs << "\n";
       } else {
-        ofs << "# reservoir normalization: disabled (reported *_rel and mu_* use the absolute z-resolved means; *_res = 1)\n";
+        ofs << "# reservoir normalization: disabled (*_rel uses the absolute factor and *_res = 1)\n";
       }
       if (mode_ == Mode::Conditional) {
         ofs << "# columns: bin coord_lo_frac coord_hi_frac coord_center_frac coord_center_mean h_mean h_sem h_res h_rel h_rel_sem mu_hard_rel mu_hard_rel_sem cond_boltz_mean cond_boltz_sem cond_boltz_res cond_rel cond_rel_sem mu_cond_rel mu_cond_rel_sem full_boltz_mean full_boltz_sem full_boltz_res full_rel full_rel_sem mu_full_rel mu_full_rel_sem identity_residual identity_residual_sem conv_absdiff conv_absdiff_sem conv_reldiff conv_reldiff_sem n_trials_total n_access_total n_samples_per_frame n_frames\n";
       } else {
         ofs << "# columns: bin coord_lo_frac coord_hi_frac coord_center_frac coord_center_mean h_mean h_sem boltz_mean boltz_sem boltz_res boltz_rel boltz_rel_sem mu_rel mu_rel_sem conv_absdiff conv_absdiff_sem conv_reldiff conv_reldiff_sem n_trials_total n_access_total n_samples_per_frame n_frames\n";
       }
-      const double mean_D = (n_frames_ > 0) ? (mean_domain_length_ / static_cast<double>(n_frames_)) : 0.0;
+      const double mean_D = (n_frames_ > 0) ? (mean_domain_length_ / static_cast<double>(n_frames_)) : missing;
 
       std::vector<double> h_pooled(opt_.n_bins, 0.0);
       std::vector<double> total_pooled(opt_.n_bins, 0.0);
@@ -779,13 +789,13 @@ public:
       for (std::size_t b = 0; b < opt_.n_bins; ++b) {
         h_pooled[b] = (pooled_total_trials_[b] > 0)
             ? (static_cast<double>(pooled_access_trials_[b]) / static_cast<double>(pooled_total_trials_[b]))
-            : 0.0;
+            : missing;
         total_pooled[b] = (pooled_total_trials_[b] > 0)
             ? (pooled_weight_sum_[b] / static_cast<double>(pooled_total_trials_[b]))
-            : 0.0;
+            : missing;
         cond_pooled[b] = (pooled_access_trials_[b] > 0)
             ? (pooled_weight_sum_[b] / static_cast<double>(pooled_access_trials_[b]))
-            : 0.0;
+            : missing;
       }
       std::vector<unsigned char> cond_valid(opt_.n_bins, 0);
       for (std::size_t b = 0; b < opt_.n_bins; ++b) cond_valid[b] = (pooled_access_trials_[b] > 0) ? 1u : 0u;
@@ -798,75 +808,73 @@ public:
         const double hi_frac = static_cast<double>(b + 1) / static_cast<double>(opt_.n_bins);
         const double center_frac = 0.5 * (lo_frac + hi_frac);
         const double h_mean = h_pooled[b];
+        const double conv_abs = conv_abs_frame_.mean(b, n_frames_);
+        const double conv_rel = conv_rel_frame_.mean(b, n_frames_);
         const double total_mean = total_pooled[b];
         const double cond_mean = cond_pooled[b];
+        const double total_rel = relative_factor(total_mean, total_res);
+        const double mu_total = minus_log_factor(total_rel, opt_.beta);
         if (mode_ == Mode::Conditional) {
-          const double h_rel = (std::isfinite(h_res) && h_res > 0.0) ? (h_mean / h_res) : std::numeric_limits<double>::quiet_NaN();
-          const double total_rel = (std::isfinite(total_res) && total_res > 0.0) ? (total_mean / total_res) : std::numeric_limits<double>::quiet_NaN();
-          const double cond_rel = (std::isfinite(cond_res) && cond_res > 0.0) ? (cond_mean / cond_res) : std::numeric_limits<double>::quiet_NaN();
-          const double mu_hard = (std::isfinite(h_rel) && h_rel > 0.0) ? (-std::log(h_rel) / opt_.beta) : std::numeric_limits<double>::infinity();
-          const double mu_total = (std::isfinite(total_rel) && total_rel > 0.0) ? (-std::log(total_rel) / opt_.beta) : std::numeric_limits<double>::infinity();
-          const double mu_cond = (std::isfinite(cond_rel) && cond_rel > 0.0) ? (-std::log(cond_rel) / opt_.beta) : std::numeric_limits<double>::infinity();
-          const double identity = (h_mean > 0.0 && total_mean > 0.0 && cond_mean > 0.0)
-              ? (-std::log(total_mean / (h_mean * cond_mean)) / opt_.beta)
-              : std::numeric_limits<double>::quiet_NaN();
+          const double h_rel = relative_factor(h_mean, h_res);
+          const double cond_rel = relative_factor(cond_mean, cond_res);
+          const double mu_hard = minus_log_factor(h_rel, opt_.beta);
+          const double mu_cond = minus_log_factor(cond_rel, opt_.beta);
+          const double identity = identity_residual(h_mean, total_mean, cond_mean, opt_.beta);
           ofs << b << ' '
               << std::setprecision(17) << lo_frac << ' '
               << std::setprecision(17) << hi_frac << ' '
               << std::setprecision(17) << center_frac << ' '
               << std::setprecision(17) << center_frac * mean_D << ' '
               << std::setprecision(17) << h_mean << ' '
-              << std::setprecision(17) << h_frame_.sem(b) << ' '
+              << std::setprecision(17) << h_frame_.sem(b, n_frames_, h_mean) << ' '
               << std::setprecision(17) << h_res << ' '
               << std::setprecision(17) << h_rel << ' '
-              << std::setprecision(17) << h_rel_frame_.sem(b) << ' '
+              << std::setprecision(17) << h_rel_frame_.sem(b, n_frames_, h_rel) << ' '
               << std::setprecision(17) << mu_hard << ' '
-              << std::setprecision(17) << mu_hard_frame_.sem(b) << ' '
+              << std::setprecision(17) << mu_hard_frame_.sem(b, n_frames_, mu_hard) << ' '
               << std::setprecision(17) << cond_mean << ' '
-              << std::setprecision(17) << cond_frame_.sem(b) << ' '
+              << std::setprecision(17) << cond_frame_.sem(b, n_frames_, cond_mean) << ' '
               << std::setprecision(17) << cond_res << ' '
               << std::setprecision(17) << cond_rel << ' '
-              << std::setprecision(17) << cond_rel_frame_.sem(b) << ' '
+              << std::setprecision(17) << cond_rel_frame_.sem(b, n_frames_, cond_rel) << ' '
               << std::setprecision(17) << mu_cond << ' '
-              << std::setprecision(17) << mu_cond_frame_.sem(b) << ' '
+              << std::setprecision(17) << mu_cond_frame_.sem(b, n_frames_, mu_cond) << ' '
               << std::setprecision(17) << total_mean << ' '
-              << std::setprecision(17) << total_frame_.sem(b) << ' '
+              << std::setprecision(17) << total_frame_.sem(b, n_frames_, total_mean) << ' '
               << std::setprecision(17) << total_res << ' '
               << std::setprecision(17) << total_rel << ' '
-              << std::setprecision(17) << total_rel_frame_.sem(b) << ' '
+              << std::setprecision(17) << total_rel_frame_.sem(b, n_frames_, total_rel) << ' '
               << std::setprecision(17) << mu_total << ' '
-              << std::setprecision(17) << mu_total_frame_.sem(b) << ' '
+              << std::setprecision(17) << mu_total_frame_.sem(b, n_frames_, mu_total) << ' '
               << std::setprecision(17) << identity << ' '
-              << std::setprecision(17) << audit_frame_.sem(b) << ' '
-              << std::setprecision(17) << conv_abs_frame_.mean(b) << ' '
-              << std::setprecision(17) << conv_abs_frame_.sem(b) << ' '
-              << std::setprecision(17) << conv_rel_frame_.mean(b) << ' '
-              << std::setprecision(17) << conv_rel_frame_.sem(b) << ' '
+              << std::setprecision(17) << audit_frame_.sem(b, n_frames_, identity) << ' '
+              << std::setprecision(17) << conv_abs << ' '
+              << std::setprecision(17) << conv_abs_frame_.sem(b, n_frames_, conv_abs) << ' '
+              << std::setprecision(17) << conv_rel << ' '
+              << std::setprecision(17) << conv_rel_frame_.sem(b, n_frames_, conv_rel) << ' '
               << pooled_total_trials_[b] << ' '
               << pooled_access_trials_[b] << ' '
               << samples_per_bin_ << ' '
               << n_frames_ << '\n';
         } else {
-          const double total_rel = (std::isfinite(total_res) && total_res > 0.0) ? (total_mean / total_res) : std::numeric_limits<double>::quiet_NaN();
-          const double mu_total = (std::isfinite(total_rel) && total_rel > 0.0) ? (-std::log(total_rel) / opt_.beta) : std::numeric_limits<double>::infinity();
           ofs << b << ' '
               << std::setprecision(17) << lo_frac << ' '
               << std::setprecision(17) << hi_frac << ' '
               << std::setprecision(17) << center_frac << ' '
               << std::setprecision(17) << center_frac * mean_D << ' '
               << std::setprecision(17) << h_mean << ' '
-              << std::setprecision(17) << h_frame_.sem(b) << ' '
+              << std::setprecision(17) << h_frame_.sem(b, n_frames_, h_mean) << ' '
               << std::setprecision(17) << total_mean << ' '
-              << std::setprecision(17) << total_frame_.sem(b) << ' '
+              << std::setprecision(17) << total_frame_.sem(b, n_frames_, total_mean) << ' '
               << std::setprecision(17) << total_res << ' '
               << std::setprecision(17) << total_rel << ' '
-              << std::setprecision(17) << total_rel_frame_.sem(b) << ' '
+              << std::setprecision(17) << total_rel_frame_.sem(b, n_frames_, total_rel) << ' '
               << std::setprecision(17) << mu_total << ' '
-              << std::setprecision(17) << mu_total_frame_.sem(b) << ' '
-              << std::setprecision(17) << conv_abs_frame_.mean(b) << ' '
-              << std::setprecision(17) << conv_abs_frame_.sem(b) << ' '
-              << std::setprecision(17) << conv_rel_frame_.mean(b) << ' '
-              << std::setprecision(17) << conv_rel_frame_.sem(b) << ' '
+              << std::setprecision(17) << mu_total_frame_.sem(b, n_frames_, mu_total) << ' '
+              << std::setprecision(17) << conv_abs << ' '
+              << std::setprecision(17) << conv_abs_frame_.sem(b, n_frames_, conv_abs) << ' '
+              << std::setprecision(17) << conv_rel << ' '
+              << std::setprecision(17) << conv_rel_frame_.sem(b, n_frames_, conv_rel) << ' '
               << pooled_total_trials_[b] << ' '
               << pooled_access_trials_[b] << ' '
               << samples_per_bin_ << ' '
@@ -1009,7 +1017,7 @@ InsertionOptions insertion_options_from_config(const IniConfig& cfg,
   if (opt.probe_epsilon < 0.0) throw std::runtime_error(section + ": probe_epsilon must be >= 0");
   if (opt.occluder_epsilon < 0.0) throw std::runtime_error(section + ": occluder_epsilon must be >= 0");
   if (opt.soft_cutoff < 0.0) throw std::runtime_error(section + ": soft_cutoff must be >= 0");
-  if (opt.beta <= 0.0) throw std::runtime_error(section + ": beta must be > 0");
+  if (!std::isfinite(opt.beta) || opt.beta <= 0.0) throw std::runtime_error(section + ": beta must be finite and > 0");
   return opt;
 }
 

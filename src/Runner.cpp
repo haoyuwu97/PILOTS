@@ -27,6 +27,7 @@
 #include "pilots/core/MoleculeIndex.hpp"
 #include "pilots/core/SystemContext.hpp"
 #include "pilots/core/Timestep.hpp"
+#include "pilots/io/LammpsDumpReader.hpp"
 #include "pilots/io/TrajectoryReader.hpp"
 #include "pilots/io/TopologyReaders.hpp"
 #include "pilots/measures/IMeasure.hpp"
@@ -347,6 +348,12 @@ inline std::int64_t file_time_to_epoch_seconds(fs::file_time_type t) {
   return duration_cast<seconds>(sys_time.time_since_epoch()).count();
 }
 
+void set_fingerprint_hash(pilots::output::FileFingerprint& fp, std::uint64_t hash) {
+  fp.hash_kind = "fnv1a64";
+  fp.hash_fnv1a64_hex = hex_u64(hash);
+  fp.hash_computed = true;
+}
+
 inline pilots::output::FileFingerprint make_fingerprint(const fs::path& p,
                                                         bool compute_hash,
                                                         std::optional<std::uint64_t> known_hash = std::nullopt) {
@@ -364,10 +371,7 @@ inline pilots::output::FileFingerprint make_fingerprint(const fs::path& p,
   }
 
   if (compute_hash) {
-    fp.hash_kind = "fnv1a64";
-    const std::uint64_t h = known_hash ? *known_hash : pilots::fnv1a64_file(p.string());
-    fp.hash_fnv1a64_hex = hex_u64(h);
-    fp.hash_computed = true;
+    set_fingerprint_hash(fp, known_hash ? *known_hash : pilots::fnv1a64_file(p.string()));
   } else {
     fp.hash_kind = "none";
     fp.hash_fnv1a64_hex.clear();
@@ -699,6 +703,22 @@ int Runner::run_impl_(bool validate_only) {
   const auto state_config_hash = wants_checkpoint ? checkpoint_config_hash(cfg_) : 0;
 
   // --- Reader ---
+  // Both built-in LAMMPS formats use the same raw-byte FNV as fnv1a64_file.
+  // Registered adapters may use a different checkpoint digest.
+  const bool lammps = input_format == "lammps" || input_format == "lammps_metadata_v1";
+  const bool hash_input = !validate_only && cfg_.get_bool("general", "hash_input", std::optional<bool>(!follow));
+  const bool stream_hash = hash_input && !follow && lammps;
+  output::FileFingerprint input_snapshot;
+  fs::file_time_type input_mtime{};
+  if (stream_hash) {
+    // Capture before opening the dump and retain the full filesystem timestamp
+    // for verification, even though results.json reports only epoch seconds.
+    input_snapshot.path = input_path.string();
+    input_mtime = fs::last_write_time(input_path);
+    input_snapshot.size_bytes = fs::file_size(input_path);
+    input_snapshot.mtime_epoch_s = file_time_to_epoch_seconds(input_mtime);
+    input_snapshot.hash_kind = "none";
+  }
   auto input_reader = ReaderRegistry::instance().open(input_format, input_path.string(), &cfg_);
   auto& reader = *input_reader;
   // A declared integration step uses seconds. Untyped inputs require the
@@ -721,7 +741,7 @@ int Runner::run_impl_(bool validate_only) {
   if (wants_checkpoint && !reader.supports_checkpoint()) {
     throw std::runtime_error("input_format '" + input_format + "' does not support checkpoint/resume");
   }
-  if (wants_checkpoint && !validate_only) reader.enable_prefix_hash();
+  if (stream_hash || (wants_checkpoint && !validate_only)) reader.enable_prefix_hash();
   reader.set_follow(follow, follow_poll_ms);
   reader.set_allow_header_change(allow_header_change);
   if (expected_stride) reader.set_expected_timestep_stride(*expected_stride);
@@ -742,8 +762,7 @@ int Runner::run_impl_(bool validate_only) {
   // These fixed-population text formats require at least an ID, three coordinates
   // and three separators per atom. Other readers may use compressed data.
   if (expected_frame_count && first_frame.natoms > 0 &&
-      (input_format == "lammps" || input_format == "lammps_metadata_v1" ||
-       input_format == "pilots_frames_v1")) {
+      (lammps || input_format == "pilots_frames_v1")) {
     std::error_code ec;
     const auto bytes = fs::file_size(input_path, ec);
     if (!ec && bytes > 0 && bytes / first_frame.natoms / 7 < *expected_frame_count) {
@@ -1492,9 +1511,8 @@ int Runner::run_impl_(bool validate_only) {
   // - topology: hashed when present
   // - input dump: hashed by default when NOT follow; in follow mode the file may still be growing
   //              and hashing can be misleading/expensive.
-  const bool hash_input = cfg_.get_bool("general", "hash_input", std::optional<bool>(!follow));
   idx.config_fingerprint = make_fingerprint(cfg_path, /*compute_hash=*/true, config_hash);
-  idx.input_fingerprint = make_fingerprint(input_path, /*compute_hash=*/hash_input);
+  idx.input_fingerprint = stream_hash ? input_snapshot : make_fingerprint(input_path, hash_input);
 
   // Mapping audit (K6 + F): records bead definition requests in a stable hash.
   {
@@ -1736,6 +1754,17 @@ int Runner::run_impl_(bool validate_only) {
                                + ", observed " + std::to_string(frame_idx) + " frames at EOF");
     }
     idx.frame_count_verified = true;
+  }
+
+  // Intermediate flushes and interrupted offline runs have no full digest.
+  // The reader also checks that its clean EOF coincides with the original size.
+  if (stream_hash && !g_stop) {
+    if (fs::file_size(input_path) != input_snapshot.size_bytes ||
+        fs::last_write_time(input_path) != input_mtime) {
+      throw std::runtime_error("input changed while reading (size or modification time): " + input_path.string());
+    }
+    const auto digest = dynamic_cast<LammpsDumpReader&>(reader).fnv1a64_at_eof(input_snapshot.size_bytes);
+    set_fingerprint_hash(idx.input_fingerprint, digest);
   }
 
   // Finalize measures

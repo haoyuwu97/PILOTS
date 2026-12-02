@@ -157,6 +157,22 @@ std::uint64_t LammpsDumpReader::prefix_hash() const {
   return last_good_hash_;
 }
 
+std::uint64_t LammpsDumpReader::fnv1a64_at_eof(std::uint64_t expected_size) {
+  if (!hash_prefix_ || !clean_eof_ || follow_) {
+    throw die("full input hashing requires prefix hashing and clean offline EOF");
+  }
+  const auto state = ifs_.rdstate();
+  ifs_.clear();
+  const auto off = static_cast<std::streamoff>(ifs_.tellg());
+  ifs_.setstate(state);
+  if (off < 0 || static_cast<std::uint64_t>(off) != expected_size) {
+    throw die("input size disagrees with the byte offset at EOF");
+  }
+  // The last header scan consumed only empty lines. Keep the checkpoint's
+  // offset and digest at the last complete frame even when a trailer exists.
+  return attempt_hash_;
+}
+
 bool LammpsDumpReader::read_line_(std::string& line) {
   if (!std::getline(ifs_, line)) {
     if (ifs_.bad() || !ifs_.eof()) throw die("error reading input");
@@ -174,6 +190,7 @@ bool LammpsDumpReader::read_line_(std::string& line) {
 void LammpsDumpReader::seek_verified_prefix(
     std::uint64_t off, std::optional<std::uint64_t> expected_digest) {
   if (!hash_prefix_) throw die("prefix hashing is disabled");
+  clean_eof_ = false;
   std::array<char, 65536> buffer;
   auto hash = fnv1a64_bytes(nullptr, 0);
   char last = '\n';
@@ -230,6 +247,7 @@ void LammpsDumpReader::seek_offset(std::uint64_t off) {
     seek_verified_prefix(off, std::nullopt);
     return;
   }
+  clean_eof_ = false;
   ifs_.clear();
   ifs_.seekg(static_cast<std::streamoff>(off), std::ios::beg);
   if (!ifs_) {
@@ -240,6 +258,13 @@ void LammpsDumpReader::seek_offset(std::uint64_t off) {
 }
 
 bool LammpsDumpReader::next(Frame& frame) {
+  if (clean_eof_) {
+    if (!follow_) return false;
+    // Follow from the committed frame boundary, including any separators.
+    clean_eof_ = false;
+    ifs_.clear();
+    ifs_.seekg(static_cast<std::streamoff>(last_good_off_));
+  }
   while (true) {
     const std::streampos pos = ifs_.tellg();
     attempt_hash_ = last_good_hash_;
@@ -247,6 +272,7 @@ bool LammpsDumpReader::next(Frame& frame) {
 
         if (!read_header_(frame)) {
           if (follow_) throw NeedMoreData{};
+          clean_eof_ = true;
           return false;
         }
 

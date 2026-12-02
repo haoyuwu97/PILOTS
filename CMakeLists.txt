@@ -122,6 +122,8 @@ if(BUILD_TESTING)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/lammps_metadata.py" "$<TARGET_FILE:pilots>")
     add_test(NAME expected_frame_count COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/expected_frame_count.py" "$<TARGET_FILE:pilots>")
+    add_test(NAME input_fingerprint COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/input_fingerprint.py" "$<TARGET_FILE:pilots>")
     add_test(NAME charge_displacement COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/charge_displacement.py" "$<TARGET_FILE:pilots>")
     add_test(NAME simple_liquid_coordination COMMAND "${Python3_EXECUTABLE}"

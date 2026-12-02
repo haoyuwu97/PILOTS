@@ -70,6 +70,9 @@ public:
   // The digest covers the bytes up to tell_offset(), even after a partial-frame retry.
   void enable_prefix_hash() override;
   std::uint64_t prefix_hash() const override;
+  // After clean offline EOF, include any trailing empty lines in the digest.
+  // Requires prefix hashing and a cursor matching the original file size.
+  std::uint64_t fnv1a64_at_eof(std::uint64_t expected_size);
   // Replay the prefix once in bounded memory. A missing digest is for migration
   // from old checkpoints whose original input bytes cannot be verified.
   void seek_verified_prefix(std::uint64_t off, std::optional<std::uint64_t> expected_digest);
@@ -113,6 +116,7 @@ private:
   std::optional<std::pair<std::int64_t, std::int64_t>> timestep_range_;
   std::optional<std::int64_t> expected_timestep_stride_;
   bool hash_prefix_ = false;
+  bool clean_eof_ = false;
   std::uint64_t last_good_hash_ = 0;
   std::uint64_t attempt_hash_ = 0;
 

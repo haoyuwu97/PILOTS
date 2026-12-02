@@ -59,12 +59,29 @@ alone cannot confirm completeness. The count check includes frames restored
 from a checkpoint. Omit the count for live ``follow`` mode. Without a
 declaration the status is ``not_requested``.
 
-Offline runs also compute a file fingerprint by default, in a separate
-pass. If you have already checked the immutable dump against an external
-checksum, set ``hash_input = false`` to avoid that pass. Retain the verified
-checksum with the results. A count and a stride cannot detect a file
-shifted by one whole time interval. Check the first and last step IDs
-against the manifest as well.
+Offline runs compute an input fingerprint by default. For the native
+``lammps`` and ``lammps_metadata_v1`` formats, PILOTS hashes the raw bytes
+as it reads the frames. A new run with a declared frame count needs no
+extra counting or hashing pass. At clean EOF, PILOTS checks the file
+size, cursor and modification time before publishing the full digest.
+The digest includes trailing empty lines. A checkpoint still ends at
+the last complete frame, and restart verifies the saved prefix.
+
+Intermediate native results now have
+``run.input_fingerprint.hash_computed = false``, even when hashing is on.
+Check this flag before using the digest. Setting ``hash_input = false``
+disables the published fingerprint and leaves checkpoint verification
+enabled. Other offline readers can still need a separate fingerprint
+pass. Live follow mode defaults to no full input digest.
+
+For compatibility the ``hash_fnv1a64`` field uses the historical PILOTS
+offset basis 1469598103934665603. It differs from the standard FNV-1a
+offset. Each byte is XORed into the state before multiplication by
+1099511628211 modulo 2 to the power 64. Keep an independent SHA-256
+manifest for provenance. Size and timestamp checks can miss changes
+that preserve both. Use immutable inputs and compare first and last
+step IDs with the manifest. A count and stride alone cannot detect a
+shift by one whole time interval.
 
 Exact MSD on irregular frames
 -----------------------------

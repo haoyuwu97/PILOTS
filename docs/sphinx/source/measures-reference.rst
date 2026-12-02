@@ -595,7 +595,8 @@ charges in elementary charge units and positions in angstroms give
 :math:`e^2\,\mathrm{\AA}^2`. Each selected atom contributes to the sum
 regardless of the group size. The method uses the exact correlator and a
 bounded frame window. Memory for displacement history grows with the window
-length and the number of selected atoms.
+length and the number of selected atoms. Native LAMMPS runs can checkpoint
+this history together with MSD. See :doc:`checkpoint-follow`.
 
 Use ``count_pairs`` and the minimum and maximum step differences to see the
 sampling support for each lag. Pairs can share frames and the same trajectory

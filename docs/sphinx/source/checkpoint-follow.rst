@@ -43,8 +43,10 @@ Checkpoint/resume
 
 Checkpointing is optional. Every enabled measure instance must support it
 when either checkpoint setting is present with a nonempty value. The bundled
-``msd`` supports ``correlator=exact`` and ``correlator=multitau``. Other
-bundled measures, including ``alpha2``, can run with both settings omitted.
+``msd`` supports ``correlator=exact`` and ``correlator=multitau``.
+``charge_displacement`` supports ``correlator=exact``. Other bundled measures,
+including ``conductivity_einstein`` and ``alpha2``, require both settings
+to be omitted.
 An unsupported instance causes the whole checkpoint request to fail before
 measure output is written. Each measure descriptor in ``results.json``
 reports ``supports_checkpoint``.
@@ -65,10 +67,21 @@ at normal completion. After interruption, rerun ``pilots --config run.ini`` to
 continue from the last saved frame.
 
 For a dump that grows *between* runs, set a fixed, inclusive ``frame_end``
-in the exact MSD measure before the first run. An implicit end depends on the
-file length and can change when frames are appended. For a continuously
-growing dump with ``follow=true``, use ``multitau``. Exact MSD is unavailable
-in follow mode. The FFT correlator is unimplemented.
+in each exact measure before the first run. For a completed export with a
+known frame inventory, ``general.expected_frame_count`` can supply the window
+end instead. Set ``flush_every_frames`` or ``flush_every_seconds`` to save
+intermediate checkpoints. See :doc:`trajectory-time` for count verification.
+For a continuously growing dump with ``follow=true``, use multitau MSD.
+Exact correlation requires offline input. The FFT correlator is unimplemented.
+
+Charge displacement and MSD can share a checkpoint in a native LAMMPS run.
+The charge measure saves its selected particles and charges, coordinate
+history and lag accumulators. A restart includes pairs that span the
+checkpoint in both the collective and self moments. For example, splitting
+ten frames after the fifth frame gives 25 pairs across the split out of 45
+possible pairs at positive lags. Processing the halves separately would
+omit these pairs. Reserve checkpoint space for the exact history of each
+measure. Earlier builds without charge recovery cannot restore this state.
 
 Version 6 and migration
 -----------------------

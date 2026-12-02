@@ -26,6 +26,7 @@
 #include "pilots/measures/MeasureRegistry.hpp"
 #include "pilots/select/SelectionView.hpp"
 #include "pilots/util/AtomicFile.hpp"
+#include "pilots/util/BinaryIO.hpp"
 
 namespace fs = std::filesystem;
 
@@ -394,6 +395,7 @@ public:
 
   std::string type() const override { return opt_.kbt ? "conductivity_einstein" : "charge_displacement"; }
   std::string instance_name() const override { return instance_name_; }
+  bool supports_checkpoint() const override { return !opt_.kbt && opt_.corr.type == "exact"; }
 
   output::MeasureDescriptor describe() const override {
     output::MeasureDescriptor md;
@@ -433,13 +435,62 @@ public:
   }
 
   void on_start(const Frame& first_frame) override {
-    (void)first_frame;
     x_.assign(sel_.idx.size(), 0.0);
     y_.assign(sel_.idx.size(), 0.0);
     z_.assign(sel_.idx.size(), 0.0);
     zero_.assign(sel_.idx.size(), 0.0);
     corr_->start();
-    if (!opt_.range.dry_run) flush_partial();
+    if (supports_checkpoint()) {
+      // Runner defers the initial flush until it has checked for a resume.
+      selected_ids_.resize(sel_.idx.size());
+      for (std::size_t p = 0; p < sel_.idx.size(); ++p)
+        selected_ids_[p] = first_frame.id[sel_.idx[p]];
+    } else if (!opt_.range.dry_run) {
+      flush_partial();
+    }
+  }
+
+  void save_state(std::ostream& os) const override {
+    if (!supports_checkpoint()) return IMeasure::save_state(os);
+    util::write_magic(os, "PILOTSCHARGEDISPLACEMENT");
+    util::BinaryWriter w(os);
+    w.write_u32(1);
+    w.write_i64(opt_.range.frame_start);
+    w.write_i64(opt_.range.frame_end);
+    w.write_i32(opt_.diag_mask);
+    w.write_string(opt_.q_field);
+    w.write_u64(selected_ids_.size());
+    for (std::size_t p = 0; p < selected_ids_.size(); ++p) {
+      w.write_i64(selected_ids_[p]);
+      w.write_f64(q_[p]);
+    }
+    corr_->save_state(os);
+    util::write_magic(os, "PILOTSEND");
+  }
+
+  void load_state(std::istream& is) override {
+    if (!supports_checkpoint()) return IMeasure::load_state(is);
+    util::require_magic(is, "PILOTSCHARGEDISPLACEMENT");
+    util::BinaryReader r(is);
+    if (r.read_u32() != 1)
+      throw std::runtime_error("charge_displacement: unsupported checkpoint version");
+    if (r.read_i64() != opt_.range.frame_start || r.read_i64() != opt_.range.frame_end)
+      throw std::runtime_error("charge_displacement: checkpoint frame range differs. "
+                               "Set a fixed frame_end before checkpointing an appendable input.");
+    if (r.read_i32() != opt_.diag_mask || r.read_string() != opt_.q_field)
+      throw std::runtime_error("charge_displacement: checkpoint components or q_field mismatch");
+    if (r.read_u64() != selected_ids_.size())
+      throw std::runtime_error("charge_displacement: checkpoint selection size mismatch");
+    for (std::size_t p = 0; p < selected_ids_.size(); ++p) {
+      if (r.read_i64() != selected_ids_[p])
+        throw std::runtime_error("charge_displacement: checkpoint selected atom ID mismatch");
+      if (r.read_f64() != q_[p])
+        throw std::runtime_error("charge_displacement: checkpoint charge mismatch for selected atom ID "
+                                 + std::to_string(selected_ids_[p]));
+    }
+    // The exact correlator checks its own options and restores origins and lag statistics.
+    corr_->load_state(is);
+    util::require_magic(is, "PILOTSEND");
   }
 
   void on_frame(const Frame& frame, std::size_t frame_index) override {
@@ -603,6 +654,7 @@ private:
   std::string output_path_;
   ChargeEinsteinOptions opt_;
   std::vector<double> q_;
+  std::vector<std::int64_t> selected_ids_;
   std::string sel_name_owned_;
   SelectionView sel_{};
   mutable std::unique_ptr<ICorrelatorT6> corr_;

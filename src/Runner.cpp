@@ -1657,19 +1657,7 @@ int Runner::run_impl_(bool validate_only) {
     write_index();
   }
 
-  // If not resumed, process the already-read first frame as frame 0.
-  Frame frame = first_frame;
-  if (!resumed) {
-    for (std::size_t i = 0; i < measures.size(); ++i) {
-      ScopedTimer tm(&mp[i].on_frame_s);
-      measures[i]->on_frame(frame, 0);
-      mp[i].frames += 1;
-    }
-    frame_stats.add(frame);
-    frame_idx = 1;
-  }
-
-  // Flush bookkeeping (online/follow)
+  // Start the interval at zero on a fresh run or at the saved frame count.
   std::size_t last_flush_frame = frame_idx;
   double last_flush_t = total_timer.elapsed_seconds();
 
@@ -1702,16 +1690,7 @@ int Runner::run_impl_(bool validate_only) {
     }
   };
 
-  // --- Main read loop ---
-  while (true) {
-    if (g_stop) break;
-
-    bool ok = false;
-    {
-      ScopedTimer tt(&t_reader);
-      ok = reader.next(frame);
-    }
-    if (!ok) break;
+  auto process_frame = [&](const Frame& frame) {
     if (expected_frame_count && frame_idx >= *expected_frame_count) {
       throw std::runtime_error("general.expected_frame_count=" + std::to_string(*expected_frame_count)
                                + ", observed an extra frame at timestep " + std::to_string(frame.timestep));
@@ -1725,13 +1704,25 @@ int Runner::run_impl_(bool validate_only) {
     frame_stats.add(frame);
     ++frame_idx;
 
-    const bool need_flush_frames = (flush_every_frames > 0) && (frame_idx >= last_flush_frame + flush_every_frames);
+    const bool need_flush_frames = (flush_every_frames > 0) && (frame_idx - last_flush_frame >= flush_every_frames);
     const bool need_flush_time = (flush_every_seconds > 0.0) && ((total_timer.elapsed_seconds() - last_flush_t) >= flush_every_seconds);
     if (need_flush_frames || need_flush_time) {
       do_flush();
       last_flush_frame = frame_idx;
       last_flush_t = total_timer.elapsed_seconds();
     }
+  };
+
+  // The first frame was read during setup. Include it in the same flush
+  // schedule as later frames without replaying it on resume.
+  Frame frame = first_frame;
+  if (!resumed) process_frame(frame);
+  while (!g_stop) {
+    {
+      ScopedTimer tt(&t_reader);
+      if (!reader.next(frame)) break;
+    }
+    process_frame(frame);
   }
 
   if (expected_frame_count) {

@@ -72,3 +72,51 @@ restricted-triclinic tilts `xy, xz, yz`. Each atom row is
 `(id, type, mol, xu, yu, zu)`. The three axes are periodic. Frame iteration
 is lazy. The writer buffers one frame when its row iterator has no length.
 Source errors leave an existing destination file intact.
+
+## Export a geometric probe field
+
+Start with a completed native run. Set `general.expected_frame_count` to
+the known input count and configure one or more
+[`projected_accessibility` measures](../docs/sphinx/source/measures-reference.rst).
+Use distinct seeds with otherwise identical settings. For example, given
+instances `a` and `b` and saved steps 17, 19 and 21, extract the first
+two frames with either interface.
+
+```python
+from pathlib import Path
+from pilotsio import PilotsResults
+
+field = PilotsResults(Path("results")).probe_field(
+    ["a", "b"], barrier_kbt=4, first_step=17, last_step=19
+)
+print(field["steps"], field["axes_uvw"], field["w_kbt"][0][0])
+```
+
+```sh
+python -m pilotsio.probe results a b --barrier-kbt 4 --first-step 17 --last-step 19
+```
+
+Both endpoints are exact, inclusive timestep labels. Set them equal for
+one snapshot. The reader checks the entire selected tables for missing
+rows, mismatched clocks, incompatible grids and invalid counts. It reads
+the index afresh and records SHA-256 digests of the index and each table.
+An irregular clock has no implied missing-step check unless a stride was
+declared. The configuration, atom selection and original snapshots need
+separate verification. A digest of an output file cannot authenticate
+the trajectory that produced it.
+
+Version 1 of this Python result is a PILOTS-side dictionary. The CLI
+writes the same result as JSON to standard output. In array order
+`[u][v]`, `h` is the accessible fraction and `w_kbt` the dimensionless
+cost `-log(h + (1-h)*exp(-barrier_kbt))`. The reference cost in an open
+cell is zero. Each included step and seed has equal weight before taking
+the logarithm. `box_xyz_angstrom` gives the three [low, high] bounds in
+Cartesian order. `axes_uvw` specifies which axis is projected through
+its full depth. `n_access_per_seed` retains one paired count field per
+seed, summed over the indicated steps. Divide by
+`n_trials_per_cell_per_seed` to recover each seed's field.
+
+This producer estimates a morphology-conditional probe cost. It supplies
+no measured temperature, ion species assignment, equilibrium free energy
+or trajectory interval. Downstream solvers must check these assumptions,
+units, reference, data provenance and their own input contract separately.

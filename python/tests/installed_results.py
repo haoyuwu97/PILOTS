@@ -1,8 +1,12 @@
 """Exercise a normally installed pilotsio and the installed CLI outside the source tree."""
 import argparse
+import hashlib
+import json
 import math
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 
 from pilotsio import PilotsConfig, PilotsResults, run
@@ -99,6 +103,118 @@ def check_installed_cli(cli, root):
     assert archive.dataset_path("corrected").parent == moved
 
 
+def check_probe_field(cli, root):
+    # A neutral obstacle moves one column per frame. Its own cell is
+    # completely blocked, the opposite column open, and neighbors mixed.
+    steps = [17, 19, 21]
+    dump = root / "obstacle.dump"
+    dump.write_text("".join(
+        f"ITEM: TIMESTEP\n{step}\nITEM: NUMBER OF ATOMS\n1\n"
+        "ITEM: BOX BOUNDS pp pp pp\n-8 8\n-1 1\n-4 4\n"
+        f"ITEM: ATOMS id type x y z ix iy iz\n7 1 {-6 + 4*i} 0 -2 0 0 0\n"
+        for i, step in enumerate(steps)
+    ), encoding="ascii")
+    config = PilotsConfig().general(input_format="lammps_metadata_v1", dt=1e-15,
+                                    expected_timestep_stride=2, expected_frame_count=3)
+    config.update("lammps_metadata", dict(units="real", timestep=1, model_id="sites",
+                                          parent_id="box", protocol_id="translation"))
+    config.set("lammps_species", "1", "obstacle").group("wall", "type:1")
+    for name, seed in [("a", 0), ("b", 5489)]:
+        config.measure(name, type="projected_accessibility", group="wall", axis_u="z",
+                       axis_v="x", n_u_bins=2, n_v_bins=4, cutoff=3.5,
+                       samples_per_cell=32, seed=seed)
+    results = run(config, dump=dump, output_dir="probes", pilots_bin=cli,
+                  workdir=root, omp_threads=1)
+    names = ["a", "b"]
+    counts = {}
+    for name in names:
+        for line in results.dataset_path(name).read_text().splitlines():
+            if line and not line.startswith("#"):
+                step, u, v, hits, trials = map(int, line.split())
+                counts[name, step, u, v] = hits, trials
+
+    def check(measures, window, barrier):
+        field = results.probe_field(measures, barrier_kbt=barrier,
+                                    first_step=window[0], last_step=window[-1])
+        json.dumps(field, allow_nan=False)
+        assert field["steps"] == window and all(type(s) is int for s in field["steps"])
+        for grid in (field["h"], field["w_kbt"]):
+            assert isinstance(grid, list) and len(grid) == 2
+            assert all(isinstance(row, list) and len(row) == 4 for row in grid)
+        for u in range(2):
+            for v in range(4):
+                hits, trials = zip(*(counts[m, s, u, v] for m in measures for s in window))
+                h = sum(hits) / sum(trials)
+                w = -math.log(h + (1 - h) * math.exp(-barrier)) if h else barrier
+                assert math.isclose(field["h"][u][v], h, rel_tol=1e-12)
+                assert math.isclose(field["w_kbt"][u][v], w, rel_tol=1e-12, abs_tol=1e-14)
+        return field
+
+    single = check(names, [17], 4)["h"]
+    assert single[0][0] == 0 and single[0][2] == 1
+    assert single != check(["a"], [17], 4)["h"]
+    window = check(names, [17, 19], 4)
+    assert single != window["h"]
+    assert window["seeds"] == [0, 5489] and window["n_trials_per_cell_per_seed"] == 64
+    assert window["index_sha256"] == hashlib.sha256(results.index_path().read_bytes()).hexdigest()
+    assert window["table_sha256"] == {
+        name: hashlib.sha256(results.dataset_path(name).read_bytes()).hexdigest() for name in names
+    }
+    assert window["source_frames_verified"] is False
+    output = subprocess.check_output(
+        [sys.executable, "-m", "pilotsio.probe", str(results.output_dir), *names,
+         "--first-step", "17", "--last-step", "19", "--barrier-kbt", "4"], cwd=root
+    )
+    assert json.loads(output) == window
+    check(names, [19, 21], 0)
+    check(names, [19], 1000)
+
+    def invalid(case, **overrides):
+        args = dict(barrier_kbt=4, first_step=17, last_step=19)
+        args.update(overrides)
+        try:
+            PilotsResults(results.output_dir).probe_field(names, **args)
+        except ValueError:
+            return
+        raise AssertionError(f"accepted {case}")
+
+    for barrier in (-1, math.inf, math.nan):
+        invalid(f"barrier {barrier}", barrier_kbt=barrier)
+    for first, last in [(17.0, 19), (17, 19.5), (18, 19), (17, 20), (19, 17)]:
+        invalid(f"window {first}, {last}", first_step=first, last_step=last)
+
+    # Corrupt data after the requested window. Even dropping a whole frame
+    # must fail, because the native run declares three complete frames.
+    path = results.dataset_path("b")
+    original = path.read_text()
+    lines = original.splitlines()
+    for bad_rows in [lines[:-1], lines[:-8], lines + [lines[-1]]]:
+        path.write_text("\n".join(bad_rows) + "\n")
+        invalid("missing or extra rows")
+    for bad_row in ["21 1 3 33 32", "21 1 3 -1 32", "21 1 3 1.5 32",
+                    "21 1 3 1 31", "21 1 2 1 32", "23 1 3 1 32"]:
+        path.write_text("\n".join(lines[:-1] + [bad_row]) + "\n")
+        invalid(bad_row)
+    path.write_text(original)
+
+    index_path = results.index_path()
+    original = index_path.read_text()
+    for key, value in [("seed", "0"), ("xhi", "9"), ("cutoff", "3"), ("length_unit", None)]:
+        index = json.loads(original)
+        params = next(m for m in index["measures"] if m["instance"] == "b")["params"]
+        if value is None:
+            del params[key]
+        else:
+            params[key] = value
+        index_path.write_text(json.dumps(index))
+        invalid(key)
+    index = json.loads(original)
+    del index["run"]["reader_metadata"]["analysis_length_unit"]
+    index_path.write_text(json.dumps(index))
+    invalid("missing reader units")
+    index_path.write_text(original)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pilots", type=Path, required=True)
@@ -107,3 +223,4 @@ if __name__ == "__main__":
         root = Path(directory).resolve()
         check_archives(root)
         check_installed_cli(args.pilots.resolve(), root)
+        check_probe_field(args.pilots.resolve(), root)

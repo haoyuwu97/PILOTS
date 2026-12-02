@@ -110,6 +110,22 @@ class PilotsResults:
                 rows.append([float(x) for x in s.split()])
         return rows
 
+    def probe_field(self, instances: Union[str, Sequence[str]], *, barrier_kbt: float,
+                    first_step: int, last_step: int) -> Dict[str, Any]:
+        """Pool projected accessibility over a closed range of observed timesteps.
+
+        Use one completed run with a verified expected frame count. Equal frame
+        and seed weights apply even to irregular time series. Each unique seed
+        retains its spatial count grid. The output describes a test probe.
+        Native table digests do not authenticate the underlying atom snapshots.
+        """
+        from .probe import _field
+
+        try:
+            return _field(self, instances, barrier_kbt, first_step, last_step)
+        except (KeyError, TypeError, OverflowError) as exc:
+            raise ValueError(f"Invalid probe parameters or results metadata: {exc}") from exc
+
     def load_msd_records(self, measure: Union[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Read named MSD rows, returning None for unavailable block SEMs.
 

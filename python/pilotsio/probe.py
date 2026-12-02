@@ -24,13 +24,14 @@ def _require(condition, message):
         raise ValueError(message)
 
 
-def _read_counts(path, shape, trials, window, first, last, stats, stride):
-    """Read the entire table, retaining one count grid and the measured clock."""
+def _read_counts(path, shape, trials, window, first, last, stats, stride, coarsen_uv):
+    """Validate every native row, retaining one output grid and the measured clock."""
     nu, nv = shape
+    fu, fv = coarsen_uv
     start, end = window
     cells = nu * nv
     _require(path.stat().st_size >= (end - start + 1) * cells, "truncated count table")
-    counts = [[0] * nv for _ in range(nu)]
+    counts = [[0] * (nv // fv) for _ in range(nu // fu)]
     times = []
     row = 0
     digest = hashlib.sha256()
@@ -61,7 +62,7 @@ def _read_counts(path, shape, trials, window, first, last, stats, stride):
                 times.append(step)
             _require(step == times[-1], "mixed time steps in one grid")
             if first <= step <= last:
-                counts[u][v] += hit
+                counts[u // fu][v // fv] += hit
             row += 1
     _require(row == cells * (end - start + 1), "incomplete count table")
     _require(first in times and last in times, "requested step is absent")
@@ -116,11 +117,15 @@ def _check_run(run):
     return meta, stats, stride
 
 
-def _field(results, instances, barrier, first, last):
+def _field(results, instances, barrier, first, last, coarsen_uv):
     _require(type(first) is int and type(last) is int and first <= last,
              "first_step and last_step must be ordered integer timesteps")
     _require(type(barrier) in (float, int) and math.isfinite(barrier) and barrier >= 0,
              "barrier_kbt must be finite and nonnegative")
+    _require(isinstance(coarsen_uv, (tuple, list)) and len(coarsen_uv) == 2 and
+             all(type(f) is int and f > 0 for f in coarsen_uv),
+             "coarsen_uv must be a pair of positive integers")
+    fu, fv = coarsen_uv
     names = [instances] if isinstance(instances, str) else list(instances)
     _require(names and all(isinstance(n, str) and n for n in names), "supply measure instance names")
     # Snapshot the very bytes hashed, even if the caller previously cached an older index.
@@ -156,6 +161,8 @@ def _field(results, instances, barrier, first, last):
                      all(hi > lo and math.isfinite(hi - lo) for lo, hi in box), "invalid geometry")
             nu, nv, trials = [int(p[k]) for k in ("n_u_bins", "n_v_bins", "samples_per_cell")]
             _require(all(0 < k < 2**32 for k in (nu, nv, trials)), "invalid dimensions or trials")
+            _require(nu % fu == 0 and nv % fv == 0,
+                     "coarsen_uv factors must divide the respective native grid dimensions")
             start, end = int(p["frame_start"]), int(p["frame_end"])
             if end == -1:
                 end = frames - 1
@@ -165,7 +172,7 @@ def _field(results, instances, barrier, first, last):
         _require(path not in paths, "duplicate count file")
         paths.add(path)
         counts, times, hashes[name] = _read_counts(
-            path, (nu, nv), trials, (start, end), first, last, stats, stride
+            path, (nu, nv), trials, (start, end), first, last, stats, stride, (fu, fv)
         )
         if not seeds:
             clock = times
@@ -173,20 +180,31 @@ def _field(results, instances, barrier, first, last):
         grids.append(counts)
         seeds.append(seed)
     steps = [t for t in clock if first <= t <= last]
-    per_seed = trials * len(steps)
-    h = [[sum(g[u][v] for g in grids) / (per_seed * len(seeds)) for v in range(nv)] for u in range(nu)]
-    return {
+    out_u, out_v = nu // fu, nv // fv
+    samples = trials * fu * fv
+    per_seed = samples * len(steps)
+    h = [[sum(g[u][v] for g in grids) / (per_seed * len(seeds))
+          for v in range(out_v)] for u in range(out_u)]
+    field = {
         "pilotsio_probe_version": 1, "label_class": "MORPHOLOGY_CONDITIONAL_PROBE",
         "reference": "zero cost in an entirely accessible cell", "barrier_kbt": float(barrier),
         "reader_metadata": meta, "steps": steps, "axes_uvw": axes, "box_xyz_angstrom": box,
-        "shape_uv": [nu, nv], "cutoff_angstrom": cutoff, "selection": m["selection"],
+        "shape_uv": [out_u, out_v], "cutoff_angstrom": cutoff, "selection": m["selection"],
         "n_selected": m["n_selected"], "integration": dict(_METHOD),
         "averaging": "equal frame and seed weights before the logarithm",
-        "seeds": seeds, "samples_per_cell": trials, "n_trials_per_cell_per_seed": per_seed,
+        "seeds": seeds, "samples_per_cell": samples, "n_trials_per_cell_per_seed": per_seed,
         "n_access_per_seed": grids, "h": h, "w_kbt": [[_cost(x, barrier) for x in row] for row in h],
         "index_sha256": hashlib.sha256(raw).hexdigest(), "table_sha256": hashes,
         "source_frames_verified": False,
     }
+    if (fu, fv) != (1, 1):
+        field.update(
+            pilotsio_probe_version=2, coarsen_uv=[fu, fv],
+            native_shape_uv=[nu, nv], native_samples_per_cell=trials,
+            aggregation="Integration uses the native grid. Aligned blocks starting at (0, 0) "
+                        "pool integer counts within each seed before computing h and w_kbt.",
+        )
+    return field
 
 
 def main():
@@ -196,11 +214,13 @@ def main():
     parser.add_argument("--first-step", required=True, type=int)
     parser.add_argument("--last-step", required=True, type=int)
     parser.add_argument("--barrier-kbt", required=True, type=float)
+    parser.add_argument("--coarsen-uv", nargs=2, type=int, metavar=("U", "V"), default=(1, 1),
+                        help="pool aligned U by V blocks of native cells (default 1 by 1)")
     args = parser.parse_args()
     try:
         field = PilotsResults(args.results_dir).probe_field(
             args.instances, first_step=args.first_step, last_step=args.last_step,
-            barrier_kbt=args.barrier_kbt)
+            barrier_kbt=args.barrier_kbt, coarsen_uv=args.coarsen_uv)
         print(json.dumps(field, allow_nan=False, separators=(",", ":")))
     except (OSError, ValueError) as ex:
         parser.error(str(ex))

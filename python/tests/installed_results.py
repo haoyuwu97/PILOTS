@@ -161,13 +161,57 @@ def check_probe_field(cli, root):
         name: hashlib.sha256(results.dataset_path(name).read_bytes()).hexdigest() for name in names
     }
     assert window["source_frames_verified"] is False
-    output = subprocess.check_output(
-        [sys.executable, "-m", "pilotsio.probe", str(results.output_dir), *names,
-         "--first-step", "17", "--last-step", "19", "--barrier-kbt", "4"], cwd=root
-    )
+    command = [sys.executable, "-m", "pilotsio.probe", str(results.output_dir), *names,
+               "--first-step", "17", "--last-step", "19", "--barrier-kbt", "4"]
+    output = subprocess.check_output(command, cwd=root)
     assert json.loads(output) == window
     check(names, [19, 21], 0)
     check(names, [19], 1000)
+
+    def coarsen(factors):
+        return results.probe_field(names, barrier_kbt=4, first_step=17, last_step=19,
+                                   coarsen_uv=factors)
+
+    assert window["pilotsio_probe_version"] == 1 and "coarsen_uv" not in window
+    assert coarsen((1, 1)) == window
+    assert subprocess.check_output(command + ["--coarsen-uv", "1", "1"], cwd=root) == output
+    assert window["axes_uvw"] == ["z", "x", "y"]
+    native_weights = math.fsum(math.exp(-w) for row in window["w_kbt"] for w in row)
+    for fu, fv in [(1, 2), (2, 1), (2, 2), (2, 4)]:
+        pooled = coarsen([fu, fv])
+        nu, nv = 2 // fu, 4 // fv
+        volume_ratio = fu * fv
+        assert pooled["pilotsio_probe_version"] == 2 and pooled["coarsen_uv"] == [fu, fv]
+        assert pooled["native_shape_uv"] == [2, 4] and pooled["shape_uv"] == [nu, nv]
+        assert pooled["native_samples_per_cell"] == 32
+        assert pooled["samples_per_cell"] == 32 * volume_ratio
+        assert pooled["n_trials_per_cell_per_seed"] == 64 * volume_ratio
+        assert isinstance(pooled["aggregation"], str) and pooled["aggregation"]
+        for key in ("axes_uvw", "box_xyz_angstrom", "cutoff_angstrom", "selection", "n_selected",
+                    "integration", "steps", "seeds", "reader_metadata", "index_sha256",
+                    "table_sha256", "source_frames_verified"):
+            assert pooled[key] == window[key], key
+
+        # Sum the native integer rows separately for each seed across the selected steps.
+        expected = [[[0] * nv for _ in range(nu)] for _ in names]
+        for (name, step, u, v), (hits, _) in counts.items():
+            if step in (17, 19):
+                expected[names.index(name)][u // fu][v // fv] += hits
+        assert pooled["n_access_per_seed"] == expected
+        for grid in (pooled["h"], pooled["w_kbt"]):
+            assert len(grid) == nu and all(len(row) == nv for row in grid)
+        for u in range(nu):
+            for v in range(nv):
+                h = sum(grid[u][v] for grid in expected) / (128 * volume_ratio)
+                assert pooled["h"][u][v] == h
+                assert math.isclose(math.exp(-pooled["w_kbt"][u][v]),
+                                    h + (1 - h) * math.exp(-4), rel_tol=1e-12)
+        weights = math.fsum(math.exp(-w) for row in pooled["w_kbt"] for w in row)
+        assert math.isclose(volume_ratio * weights, native_weights, rel_tol=1e-12)
+    mean_w = math.fsum(w for row in window["w_kbt"] for w in row) / 8
+    assert coarsen((2, 4))["w_kbt"][0][0] < mean_w - 0.01
+    output = subprocess.check_output(command + ["--coarsen-uv", "1", "2"], cwd=root)
+    assert json.loads(output) == coarsen((1, 2))
 
     def invalid(case, **overrides):
         args = dict(barrier_kbt=4, first_step=17, last_step=19)
@@ -182,6 +226,11 @@ def check_probe_field(cli, root):
         invalid(f"barrier {barrier}", barrier_kbt=barrier)
     for first, last in [(17.0, 19), (17, 19.5), (18, 19), (17, 20), (19, 17)]:
         invalid(f"window {first}, {last}", first_step=first, last_step=last)
+    for factors in (None, 2, "12", (), (2,), (1, 1, 1), (True, 1), (1, 2.0),
+                    (0, 2), (2, -1), (4, 1), (1, 3)):
+        invalid(f"coarsening {factors!r}", coarsen_uv=factors)
+    bad = subprocess.run(command + ["--coarsen-uv", "1", "3"], cwd=root, capture_output=True)
+    assert bad.returncode != 0 and not bad.stdout
 
     # Corrupt data after the requested window. Even dropping a whole frame
     # must fail, because the native run declares three complete frames.
@@ -195,6 +244,7 @@ def check_probe_field(cli, root):
                     "21 1 3 1 31", "21 1 2 1 32", "23 1 3 1 32"]:
         path.write_text("\n".join(lines[:-1] + [bad_row]) + "\n")
         invalid(bad_row)
+        invalid(bad_row, coarsen_uv=(2, 4))
     path.write_text(original)
 
     index_path = results.index_path()

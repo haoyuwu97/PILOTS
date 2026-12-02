@@ -111,18 +111,22 @@ class PilotsResults:
         return rows
 
     def probe_field(self, instances: Union[str, Sequence[str]], *, barrier_kbt: float,
-                    first_step: int, last_step: int) -> Dict[str, Any]:
+                    first_step: int, last_step: int,
+                    coarsen_uv: Union[tuple[int, int], List[int]] = (1, 1)) -> Dict[str, Any]:
         """Pool projected accessibility over a closed range of observed timesteps.
 
         Use one completed run with a verified expected frame count. Equal frame
         and seed weights apply even to irregular time series. Each unique seed
-        retains its spatial count grid. The output describes a test probe.
+        retains its spatial count grid. The positive integer factors in
+        coarsen_uv must divide the native u and v dimensions respectively.
+        Aligned blocks pool counts before computing accessibility and cost.
+        The output describes a test probe.
         Native table digests do not authenticate the underlying atom snapshots.
         """
         from .probe import _field
 
         try:
-            return _field(self, instances, barrier_kbt, first_step, last_step)
+            return _field(self, instances, barrier_kbt, first_step, last_step, coarsen_uv)
         except (KeyError, TypeError, OverflowError) as exc:
             raise ValueError(f"Invalid probe parameters or results metadata: {exc}") from exc
 

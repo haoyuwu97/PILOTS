@@ -120,3 +120,44 @@ This producer estimates a morphology-conditional probe cost. It supplies
 no measured temperature, ion species assignment, equilibrium free energy
 or trajectory interval. Downstream solvers must check these assumptions,
 units, reference, data provenance and their own input contract separately.
+
+### Change the spatial resolution
+
+For an aligned grid of uniform cells, pass integer grouping factors in
+`[u, v]` order. For example, a native 12 by 20 grid becomes 6 by 5
+with the following arguments.
+
+```python
+coarse = PilotsResults(Path("results")).probe_field(
+    ["a", "b"], barrier_kbt=4, first_step=17, last_step=19,
+    coarsen_uv=(2, 4),
+)
+```
+
+```sh
+python -m pilotsio.probe results a b --barrier-kbt 4 --first-step 17 --last-step 19 --coarsen-uv 2 4
+```
+
+Both factors must be positive and divide the corresponding native grid
+dimension exactly. Grouping starts at the lower bound of each axis.
+The reader validates the original table and sums integer hits in each
+group for each seed. The box, clock, full projection depth and number
+of queries stay fixed. No new independent samples are generated.
+
+The default `(1, 1)` keeps the version 1 output. Other valid factors
+return `pilotsio_probe_version = 2`. The fields `native_shape_uv`,
+`native_samples_per_cell` and `coarsen_uv` describe how the original
+queries were grouped. Interpret `integration` and file hashes on the
+native grid. All output arrays, `shape_uv`, `samples_per_cell` and
+`n_trials_per_cell_per_seed` describe the grouped grid. Consumers that
+require version 1 should reject version 2 until they handle this change.
+These versions apply only to the PILOTS producer.
+
+For a fixed barrier and equal volumes and trial counts, the Boltzmann
+factor is linear in the hit fraction. Summing hits therefore gives
+`exp(-w_group) = mean(exp(-w_native))` within each group. This preserves
+the volume integral of the sampled factor, up to numerical precision.
+Averaging the costs would underestimate that integral whenever the
+costs vary within a group. Conservation here applies to the fixed-field,
+ideal dilute equilibrium limit. It does not imply that the coarse grid
+preserves transient fluxes or a coupled electrostatic solution.

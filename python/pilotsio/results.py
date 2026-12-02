@@ -4,7 +4,7 @@ import json
 import math
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Union
 
 
 def _resolve_output_path(output_dir: Path, p: str, recorded_dir: str) -> Path:
@@ -109,6 +109,88 @@ class PilotsResults:
                     continue
                 rows.append([float(x) for x in s.split()])
         return rows
+
+    def iter_coordination(self, measure: Union[str, Dict[str, Any]]) -> Iterator[Dict[str, Any]]:
+        """Yield per-center counts with exact integer IDs and timesteps.
+
+        Exhaust the iterator to check completeness. Memory use scales with
+        the center selection, independently of the number of frames.
+        """
+        m = self.find_measure(measure) if isinstance(measure, str) else measure
+        cols = ["frame", "timestep", "time", "atom_id", "cn"]
+        p = m.get("params", {})
+        if (self.schema_version() != "1.0" or m.get("type") != "coordination"
+                or p.get("output_mode") != "per_center" or len(m.get("outputs", [])) != 1
+                or self.dataset_columns(m) != cols):
+            raise ValueError("Expected a per_center coordination table in results schema 1.0")
+        run = self.load_index().get("run", {})
+        stats = run.get("frame_stats", {})
+        frames = stats.get("frames")
+        if (run.get("frame_count_status") != "verified" or type(frames) is not int or frames < 1
+                or any(type(run.get(k)) is not int or run[k] != frames
+                       for k in ("expected_frame_count", "frames_processed"))):
+            raise ValueError("Coordination requires verified general.expected_frame_count")
+        try:
+            start, end = int(str(p["frame_start"])), int(str(p["frame_end"]))
+            centers, neighbors = m["n_selected"], int(str(p["n_selected_b"]))
+            first, last = stats["timestep_first"], stats["timestep_last"]
+            low, high = stats["timestep_delta_min"], stats["timestep_delta_max"]
+            dt = float(str(run["dt"]))
+        except (KeyError, TypeError) as exc:
+            raise ValueError("Missing coordination or run metadata") from exc
+        if end == -1:
+            end = frames - 1
+        if (not 0 <= start <= end < frames or type(centers) is not int
+                or centers < 1 or neighbors < 1):
+            raise ValueError("Invalid coordination frame range or selection size")
+        stride = run.get("expected_timestep_stride")
+        if (not math.isfinite(dt) or dt <= 0
+                or any(type(i) is not int for i in (first, last, low, high))
+                or not -(2**63) <= first <= last < 2**63
+                or (stride is not None and (type(stride) is not int or stride < 1))
+                or (frames > 1 and (not 0 < low <= high
+                                    or (stride is not None and not low == stride == high)))):
+            raise ValueError("Invalid run clock or timestep stride")
+
+        max_cn = neighbors - (p.get("same_selection") == "1")
+        ids, seen = set(), set()
+        previous = None
+        rows = 0
+        with self.dataset_path(m).open(encoding="ascii") as stream:
+            for number, line in enumerate(stream, 1):
+                fields = line.split()
+                if fields[:2] == ["#", "frame"] and fields[1:] != cols:
+                    raise ValueError("Coordination header differs from index")
+                if not fields or fields[0].startswith("#"):
+                    continue
+                if len(fields) != 5 or "_" in line:
+                    raise ValueError(f"Malformed coordination row on line {number}")
+                frame, step = int(fields[0]), int(fields[1])
+                time, atom, cn = float(fields[2]), int(fields[3]), int(fields[4])
+                if frame != start + rows // centers or frame > end:
+                    raise ValueError(f"Unexpected coordination frame on line {number}")
+                if rows % centers == 0:
+                    seen.clear()
+                    remaining = frames - 1 - frame
+                    # Both endpoints constrain a subwindow, even for irregular steps.
+                    if (not frame * low <= step - first <= frame * high
+                            or not remaining * low <= last - step <= remaining * high
+                            or (previous is not None and not low <= step - previous <= high)
+                            or not math.isfinite(time) or not math.isclose(time, step * dt, rel_tol=1e-15)):
+                        raise ValueError(f"Invalid coordination clock on line {number}")
+                    previous, frame_time = step, time
+                if step != previous or time != frame_time:
+                    raise ValueError(f"Mixed coordination clocks on line {number}")
+                if (not 0 < atom < 2**63 or atom in seen or (frame > start and atom not in ids)
+                        or not 0 <= cn <= max_cn):
+                    raise ValueError(f"Invalid coordination ID or count on line {number}")
+                seen.add(atom)
+                if frame == start:
+                    ids.add(atom)
+                rows += 1
+                yield dict(frame=frame, timestep=step, time=time, atom_id=atom, cn=cn)
+        if rows != (end - start + 1) * centers:
+            raise ValueError("Incomplete coordination table")
 
     def probe_field(self, instances: Union[str, Sequence[str]], *, barrier_kbt: float,
                     first_step: int, last_step: int,

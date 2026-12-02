@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-from pilotsio import PilotsConfig, PilotsResults, run
+from pilotsio import PilotsConfig, PilotsResults, TrajectoryFrame, run, write_frameset
 
 
 FIXTURES = Path(__file__).resolve().parents[2] / "tests"
@@ -101,6 +101,51 @@ def check_installed_cli(cli, root):
         dict(zip(columns, row), sem=None, sem_status="insufficient_blocks") for row in expected
     ]
     assert archive.dataset_path("corrected").parent == moved
+
+
+def check_coordination(cli, root):
+    big = 2**53 + 1
+    box = (0, 10, 0, 10, 0, 10, 0, 0, 0)
+    frames = (TrajectoryFrame(big + 2*i, box, [(big, 1, 0, 0, 0), (8, 1, i, 0, 0)])
+              for i in range(3))
+    dump = root / "pair.frames"
+    write_frameset(dump, frames, length_unit="angstrom", step_seconds=1e-15,
+                   model_id="pair", parent_id="box", protocol_id="motion", species={1: "site"})
+    config = PilotsConfig().general(input_format="pilots_frames_v1", dt=1e-15, expected_frame_count=3,
+                                    expected_timestep_stride=2).group("sites", "type:1")
+    config.measure("pair", type="coordination", group="sites", group_b="sites",
+                   r_cut=1, output_mode="per_center", frame_start=1)
+    results = run(config, dump=dump, output_dir="counts", pilots_bin=cli,
+                  workdir=root, omp_threads=1)
+    records = list(results.iter_coordination("pair"))
+    assert len(records) == 4
+    assert {(r["frame"], r["atom_id"], r["cn"], r["timestep"]) for r in records} == {
+        (i, atom, 2-i, big + 2*i) for i in (1, 2) for atom in (8, big)}
+    for r in records:
+        assert all(type(r[k]) is int for k in ("frame", "atom_id", "cn", "timestep"))
+        assert r["time"] == r["timestep"] * 1e-15
+
+    def invalid():
+        try:
+            list(results.iter_coordination("pair"))
+        except ValueError:
+            return
+        raise AssertionError("accepted invalid coordination output")
+
+    path = results.dataset_path("pair")
+    lines = path.read_text().splitlines()
+    for broken in (lines[:-1], lines[:-2], lines + lines[-1:], lines[:-1] + lines[-2:-1]):
+        path.write_text("\n".join(broken))
+        invalid()
+    for col, value in [(0, "0"), (1, str(big+3)), (2, "nan"), (2, "1"),
+                       (3, "9"), (4, "-1"), (4, "2"), (4, "1.5"), (4, "")]:
+        row = lines[-2].split()
+        row[col] = value
+        path.write_text("\n".join(lines[:-2] + [" ".join(row), lines[-1]]))
+        invalid()
+    path.write_text("\n".join(lines))
+    results.load_index()["run"]["expected_frame_count"] = None
+    invalid()
 
 
 def check_probe_field(cli, root):
@@ -273,4 +318,5 @@ if __name__ == "__main__":
         root = Path(directory).resolve()
         check_archives(root)
         check_installed_cli(args.pilots.resolve(), root)
+        check_coordination(args.pilots.resolve(), root)
         check_probe_field(args.pilots.resolve(), root)

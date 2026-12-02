@@ -73,6 +73,39 @@ restricted-triclinic tilts `xy, xz, yz`. Each atom row is
 is lazy. The writer buffers one frame when its row iterator has no length.
 Source errors leave an existing destination file intact.
 
+## Stream coordination counts by atom
+
+Existing `coordination` measures still produce summary tables. To get one row
+per center per frame, rerun with `output_mode="per_center"` and set
+`general.expected_frame_count` to the known count for the **whole input**.
+Summary tables cannot recover individual counts.
+
+For a 100-frame frameset with a 2 fs timestep and atom types 1 and 2, the
+following example counts type 2 neighbors within 3 Å of each type 1 center.
+
+```python
+from pilotsio import PilotsConfig, run
+
+config = PilotsConfig().general(input_format="pilots_frames_v1", dt=2e-15,
+                                expected_frame_count=100)
+config.group("centers", "type:1").group("neighbors", "type:2")
+config.measure("counts", type="coordination", group="centers", group_b="neighbors",
+               r_cut=3.0, output_mode="per_center")
+result = run(config, dump="sites.frames", output_dir="out", workdir=".")
+for row in result.iter_coordination("counts"):
+    print(row["timestep"], row["atom_id"], row["cn"])
+```
+
+The count includes neighbors at the cutoff and excludes the center itself.
+`frame` is zero-based. `time` is the absolute timestep multiplied by `run.dt`,
+in `run.dt_unit`. All fields except `time` are integers. Use this iterator for
+large atom IDs and timesteps because `load_dataset_table` converts them to floats.
+
+Read through the end of the file before accepting a result. A missing final
+row or frame raises `ValueError` only when the iterator reaches the end.
+The reader checks consistency with the index and tracks IDs across frames.
+It does not recalculate distances from source coordinates.
+
 ## Export a geometric probe field
 
 Start with a completed native run. Set `general.expected_frame_count` to

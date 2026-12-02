@@ -712,7 +712,51 @@ Even though this file was introduced for OMIEC-oriented workflows, the retained 
 
 .. math::
 
-   CN_i=\sum_{j\in B}\Theta(r_{\mathrm{cut}}-r_{ij})
+   CN_i=\sum_{j\in B,\ j\ne i} \mathbf{1}\{r_{ij}\le r_{\rm cut}\},\quad i\in A.
+
+These are directed counts of neighboring atoms using the minimum-image
+distance. If both atoms belong to both groups, each counts the other.
+Two nearby atoms of the same molecule count twice. Bonds and molecule IDs
+do not filter the pairs. The cutoff alone defines a contact.
+
+**Outputs**
+  The default ``output_mode = summary`` keeps the per-frame table.
+  ``std_cn`` describes the population spread across centers in the
+  frame. ``bound_fraction`` is the fraction with at least one neighbor.
+  Neither value measures time uncertainty or a binding lifetime.
+
+  With ``output_mode = per_center``, PILOTS streams integer counts,
+  including zeros, to a temporary table and publishes it at completion.
+  The columns are ``frame timestep time atom_id cn``. This mode requires
+  offline input, stable positive atom IDs and static selections. Mapped
+  beads, dynamic selections, live follow and checkpoint recovery are
+  unsupported. The implementation compares all A–B pairs per frame.
+  Keep A small when using a large B.
+
+**Example**
+  Add these entries to a metadata-aware run whose declared species
+  include ``cation`` and ``solvent``. For both metadata-aware readers,
+  the analysis length unit is angstrom, including when the portable
+  source uses nanometers. The example cutoff is illustrative.
+
+.. code-block:: ini
+
+   [groups]
+   ions = species:cation
+   sites = species:solvent
+
+   [measure.ion_contacts]
+   type = coordination
+   group = ions
+   group_b = sites
+   r_cut = 3.5
+   output_mode = per_center
+
+Use ``general.expected_frame_count`` to verify completeness.
+For two neighbor groups, use two instances with the same centers.
+Join their rows by timestep and atom ID within the same source,
+model and protocol. Preserve both keys as integers. Frame means
+alone lose the pairing needed for conditional neighbor counts.
 
 ``residence_acf``
 ^^^^^^^^^^^^^^^^^

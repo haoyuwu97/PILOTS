@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <memory>
 #include <optional>
@@ -296,6 +297,7 @@ public:
   struct Options {
     RangeOptions range;
     double r_cut = 0.0;
+    bool per_center = false;
   };
 
   struct Row {
@@ -324,13 +326,21 @@ public:
     sel_b_ = SelectionView{sel_b_name_owned_, sel_b.idx};
     same_sel_ = same_index_set(sel_a_, sel_b_);
 
-    if (!(dt_ > 0.0)) throw std::runtime_error("coordination: dt must be > 0");
+    if (!(dt_ > 0.0) || !std::isfinite(dt_)) throw std::runtime_error("coordination: dt must be finite and > 0");
     if (opt_.range.frame_start < 0) throw std::runtime_error("coordination: frame_start must be >= 0");
-    if (opt_.range.frame_end >= 0 && opt_.range.frame_end < opt_.range.frame_start) {
+    if (opt_.range.frame_end != -1 && opt_.range.frame_end < opt_.range.frame_start) {
       throw std::runtime_error("coordination: frame_end must be -1 or >= frame_start");
     }
-    if (!(opt_.r_cut > 0.0)) throw std::runtime_error("coordination: r_cut must be > 0");
+    if (!(opt_.r_cut > 0.0) || !std::isnormal(opt_.r_cut * opt_.r_cut))
+      throw std::runtime_error("coordination: r_cut must be finite and positive with a representable squared distance");
     if (sel_a_.idx.empty() || sel_b_.idx.empty()) throw std::runtime_error("coordination: selection is empty");
+  }
+
+  ~CoordinationMeasure() override {
+    if (!has_tmp_) return;
+    if (stream_.is_open()) stream_.close();
+    std::error_code ignored;
+    fs::remove(tmp_, ignored);
   }
 
   std::string type() const override { return "coordination"; }
@@ -348,9 +358,17 @@ public:
     od.format = "text";
     od.x_axis = "frame";
     od.x_unit = "frames";
-    od.columns = {"frame", "timestep", "time", "mean_cn", "std_cn", "bound_fraction", "total_contacts"};
+    if (opt_.per_center)
+      od.columns = {"frame", "timestep", "time", "atom_id", "cn"};
+    else
+      od.columns = {"frame", "timestep", "time", "mean_cn", "std_cn", "bound_fraction", "total_contacts"};
     md.outputs.push_back(std::move(od));
+    md.params["output_mode"] = opt_.per_center ? "per_center" : "summary";
+    md.params["count_unit"] = "neighbor atoms excluding self";
+    md.params["pair_order"] = "directed A -> B";
+    md.params["criterion"] = "minimum-image distance <= r_cut";
     md.params["selection_b"] = std::string(sel_b_.name);
+    md.params["n_selected_b"] = std::to_string(sel_b_.idx.size());
     md.params["same_selection"] = same_sel_ ? "1" : "0";
     md.params["r_cut"] = dstr(opt_.r_cut);
     md.params["dt"] = dstr(dt_);
@@ -360,9 +378,24 @@ public:
   }
 
   void on_start(const Frame& first_frame) override {
-    (void)first_frame;
     started_ = true;
-    if (!opt_.range.dry_run) flush_partial();
+    if (!opt_.per_center) {
+      flush_partial();
+      return;
+    }
+    // The supported readers require explicit, unique IDs and remap later
+    // frames to first-frame order. Legacy LAMMPS also accepts zero IDs.
+    const auto ids = first_frame.require_i64field("id");
+    if (std::any_of(ids.begin(), ids.end(), [](auto id) { return id <= 0; }))
+      throw std::runtime_error("coordination: per_center requires positive atom IDs");
+    if (opt_.range.dry_run) return;
+    tmp_ = util::make_tmp_path(output_path_);
+    if (fs::exists(fs::symlink_status(tmp_)))
+      throw std::runtime_error("coordination: temporary file already exists: " + tmp_.string());
+    stream_.open(tmp_);
+    if (!stream_) throw std::runtime_error("coordination: cannot open " + tmp_.string());
+    has_tmp_ = true;
+    stream_ << "# frame timestep time atom_id cn\n" << std::setprecision(17);
   }
 
   void on_frame(const Frame& frame, std::size_t frame_index) override {
@@ -384,6 +417,18 @@ public:
       }
     }
 
+    const double time = static_cast<double>(frame.timestep) * dt_;
+    if (opt_.per_center) {
+      if (!std::isfinite(time)) throw std::runtime_error("coordination: nonfinite time");
+      const auto ids = frame.require_i64field("id");
+      for (std::size_t ia = 0; ia < cn.size(); ++ia)
+        stream_ << frame_index << ' ' << frame.timestep << ' ' << time << ' '
+                << ids[sel_a_.idx[ia]] << ' ' << cn[ia] << '\n';
+      if (!stream_) throw std::runtime_error("coordination: write failed: " + tmp_.string());
+      last_index_ = frame_index;
+      return;
+    }
+
     double sum = 0.0, sum2 = 0.0;
     std::size_t bound = 0;
     std::size_t total = 0;
@@ -397,11 +442,16 @@ public:
     const double invn = 1.0 / static_cast<double>(cn.size());
     const double mean = sum * invn;
     const double var = std::max(0.0, sum2 * invn - mean * mean);
-    rows_.push_back(Row{frame_index, frame.timestep, static_cast<double>(frame.timestep) * dt_, mean, std::sqrt(var), static_cast<double>(bound) * invn, total});
+    rows_.push_back(Row{frame_index, frame.timestep, time, mean, std::sqrt(var), static_cast<double>(bound) * invn, total});
   }
 
   void flush_partial() override {
     if (opt_.range.dry_run || !started_) return;
+    if (opt_.per_center) {
+      if (stream_.is_open() && !stream_.flush())
+        throw std::runtime_error("coordination: flush failed: " + tmp_.string());
+      return;
+    }
     util::atomic_write_text(output_path_, [&](std::ostream& ofs) {
       ofs << "# PILOTS: coordination statistics within a fixed cutoff\n";
       ofs << "# selection_a: " << sel_a_.name << " (n=" << sel_a_.idx.size() << ")\n";
@@ -424,6 +474,16 @@ public:
 
   void finalize() override {
     if (opt_.range.dry_run) return;
+    if (opt_.per_center) {
+      if (!last_index_ || (opt_.range.frame_end >= 0 &&
+          *last_index_ != static_cast<std::uint64_t>(opt_.range.frame_end)))
+        throw std::runtime_error("coordination: trajectory does not cover the requested frame window");
+      stream_.close();
+      if (!stream_) throw std::runtime_error("coordination: close failed: " + tmp_.string());
+      fs::rename(tmp_, output_path_);
+      has_tmp_ = false;
+      return;
+    }
     flush_partial();
   }
 
@@ -439,6 +499,10 @@ private:
   bool same_sel_ = false;
   std::vector<Row> rows_;
   bool started_ = false;
+  fs::path tmp_;
+  bool has_tmp_ = false;
+  std::optional<std::size_t> last_index_;
+  std::ofstream stream_;
 };
 
 class ResidenceACFMeasure final : public IMeasure {
@@ -786,14 +850,32 @@ std::unique_ptr<IMeasure> profile_create(const IniConfig& cfg,
   return std::make_unique<Profile1DMeasure>(instance, out.string(), sel, anchor_sel, opt, std::move(mass_by_atom));
 }
 
+bool coordination_per_center(const IniConfig& cfg, const std::string& section) {
+  const auto mode = cfg.get_string(section, "output_mode", "summary");
+  if (mode == "summary") return false;
+  if (mode == "per_center") return true;
+  throw std::runtime_error("coordination: output_mode must be summary or per_center");
+}
+
 MeasureCapabilities coordination_caps(const IniConfig& cfg,
                                       const std::string& section,
                                       const std::string& instance,
                                       const MeasureBuildEnv& env) {
   (void)instance;
-  (void)env;
+  cfg.require_unique_keys(section);
   MeasureCapabilities caps;
   append_static_selection_caps(cfg, section, caps);
+  if (coordination_per_center(cfg, section)) {
+    if (env.mapping_available)
+      throw std::runtime_error("coordination: per_center requires atom selections with mapping disabled");
+    if (env.follow)
+      throw std::runtime_error("coordination: per_center requires a finite input, follow mode is unsupported");
+    const auto format = cfg.get_string("general", "input_format", "lammps");
+    if (format != "lammps" && format != "lammps_metadata_v1" && format != "pilots_frames_v1")
+      throw std::runtime_error("coordination: per_center requires a reader that verifies explicit atom IDs");
+    caps.requires_identity_consistent = true;
+    caps.requires_i64fields = {"id"};
+  }
   return caps;
 }
 
@@ -814,9 +896,13 @@ std::unique_ptr<IMeasure> coordination_create(const IniConfig& cfg,
   SelectionView sel_a = get_static_combined_view(*env.selection_provider, frame0, group_a, topo_a, comb_a, "coordination");
   SelectionView sel_b = get_static_combined_view(*env.selection_provider, frame0, group_b, topo_b, comb_b, "coordination");
 
-  const fs::path out = measure_ext::resolve_measure_output_path(cfg, section, env, "output", "coordination.dat");
-
   CoordinationMeasure::Options opt;
+  opt.per_center = coordination_per_center(cfg, section);
+  const fs::path out = measure_ext::resolve_measure_output_path(cfg, section, env, "output",
+      opt.per_center ? instance + ".dat" : "coordination.dat");
+  if (opt.per_center && fs::exists(out) && (!fs::is_regular_file(out) ||
+      fs::equivalent(out, env.input_path) || fs::equivalent(out, cfg.file_path())))
+    throw std::runtime_error("coordination: invalid output path: " + out.string());
   opt.range.frame_start = cfg.get_int64(section, "frame_start", std::optional<std::int64_t>(0));
   opt.range.frame_end = cfg.get_int64(section, "frame_end", std::optional<std::int64_t>(-1));
   opt.range.dry_run = env.dry_run;

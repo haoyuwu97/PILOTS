@@ -128,6 +128,8 @@ if(BUILD_TESTING)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/charge_displacement.py" "$<TARGET_FILE:pilots>")
     add_test(NAME simple_liquid_coordination COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/simple_liquid.py" "$<TARGET_FILE:pilots>")
+    add_test(NAME coordination_per_center COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/coordination_per_center.py" "$<TARGET_FILE:pilots>")
     add_test(NAME cylindrical_geometry COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cylindrical_geometry.py" "$<TARGET_FILE:pilots>")
     add_test(NAME projected_map COMMAND "${Python3_EXECUTABLE}"

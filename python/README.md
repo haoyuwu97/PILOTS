@@ -228,3 +228,60 @@ mapped entries and imply no molecular grouping or charge assignment.
 The adapter refuses to overwrite an existing file. To reproduce the
 export without installing the package, copy `histograms.py` and import
 `export_counts` from `histograms` with NumPy installed.
+
+## Compare a region with its complement
+
+Use `pilotsio.regions` after assigning counts to a fixed-volume region. The
+input holds one history with constant inventories. Counts can refer to atoms,
+molecules or sites. Define the counting rule, boundaries and periodic
+convention in `region`. The adapter cannot infer these from counts.
+
+This synthetic example uses four irregularly spaced frames.
+
+```python
+import hashlib
+import json
+from pathlib import Path
+from pilotsio.regions import reduce_counts
+
+frames = [dict(step=i, time=i*0.5, counts={"a": a, "b": b})
+          for i, a, b in [(0, 0, 1), (2, 1, 2), (5, 3, 1), (8, 2, 1)]]
+source = json.dumps(frames).encode()
+spec = dict(schema="pilotsio.region_counts.v1",
+            parent_id="test", model_id="ideal", protocol_id="fixture",
+            region="atoms in the lower half of the periodic box after wrapping",
+            source_sha256=hashlib.sha256(source).hexdigest(),
+            time_unit="ps", volume_unit="nm^3", whole_volume=100, region_volume=50,
+            total_counts={"a": 4, "b": 4}, frames=frames)
+Path("counts.json").write_text(json.dumps(spec))
+result = reduce_counts(spec, sample_size=2)
+assert abs(result["samples"][0]["ratio"]["a"] - 0.6) < 1e-12
+```
+
+The equivalent command creates a new output file.
+
+```sh
+python -m pilotsio.regions counts.json ratios.json --sample-size 2
+```
+
+Use time in fs, ps or ns and volume in `angstrom^3` or `nm^3`. Steps and
+times must increase. Gaps are allowed unless you specify `step_stride`
+(`--step-stride` on the CLI). The adapter weights all frames equally, even
+when gaps vary. It does not estimate missing observations. Every frame must
+list exactly the species declared in `total_counts`. The input table is held
+in memory. Supply the SHA-256 digest of the source in lowercase hex. The
+adapter checks its format only. Verify the source and history separately.
+
+Schema `pilotsio.region_ratios.v1` includes the original metadata, exact
+steps and times, and a digest of the input object serialized by Python
+`json.dumps` with sorted keys, ASCII escaping and compact separators.
+For each sample, frame indices are `start + i*stride` for
+`0 <= i < count`. After the full set come contiguous blocks of size
+`sample_size`, then equally sized interleaved groups. The size must divide
+the frame count. Both designs partition the same history, preserving species
+pairing. Adjacent samples or interleaved groups may be correlated.
+
+Each ratio divides the sample's mean region concentration by its mean
+complement concentration, both in mol/m³. Zero numerator gives zero. Zero
+denominator rejects the reduction. Occupancy ratios alone cannot establish
+equilibrium, free energies or independent sampling uncertainty.

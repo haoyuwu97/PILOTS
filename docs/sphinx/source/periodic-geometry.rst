@@ -5,9 +5,28 @@ PILOTS uses the boundary flags on each LAMMPS dump frame. It accepts fully
 periodic orthorhombic boxes (``ITEM: BOX BOUNDS pp pp pp``) and restricted
 triclinic boxes (``ITEM: BOX BOUNDS xy xz yz pp pp pp``). For the latter,
 the reader reconstructs the cell origin and edge vectors from the enclosing
-bounds and tilt factors. Supply Cartesian ``xu yu zu`` or ``x y z ix iy iz``.
-Coordinate and cutoff values use the trajectory's length unit. See the
-`LAMMPS dump format <https://docs.lammps.org/dump.html>`_.
+bounds and tilt factors. Each frame must supply atom IDs and one complete
+coordinate representation from the following list, in preference order.
+
+* ``xu yu zu`` gives unwrapped Cartesian positions.
+* ``x y z ix iy iz`` gives Cartesian positions with integer image flags.
+* ``xsu ysu zsu`` gives unwrapped fractional positions.
+* ``xs ys zs ix iy iz`` gives fractional positions with integer image flags.
+
+For fractional coordinates the reader reconstructs the Cartesian position
+using the current frame's origin and three cell vectors. It adds the image
+indices exactly once for wrapped coordinates. Unwrapped fractional components
+can lie outside the unit interval. A dump containing only ``xs ys zs`` needs
+image information to recover atom displacements across periodic faces.
+
+Cutoffs and output distances use the length unit of the box bounds. A native
+dump does not declare that unit. Check it against the simulation input. Existing
+Cartesian inputs need no conversion. For new runs a suitable LAMMPS output is
+``dump traj all custom 100 traj.dump id type xs ys zs ix iy iz``.
+Rebuild C++ clients that instantiate ``LammpsDumpReader`` against the updated
+headers and library. Raw scaled columns remain available by their dump names.
+See the `LAMMPS dump format <https://docs.lammps.org/dump.html>`_ and the
+`triclinic box convention <https://docs.lammps.org/Howto_triclinic.html>`_.
 
 Mixed or missing periodic flags, general triclinic ``abc origin`` records,
 invalid cell lengths and nonfinite Cartesian coordinates raise input errors.

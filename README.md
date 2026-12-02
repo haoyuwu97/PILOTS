@@ -66,7 +66,7 @@ python -m pip install -e "python[pandas]"
 ---
 ## Capabilities (v1)
 
-- **Reader:** The [portable frames interface](docs/sphinx/source/portable-frames.rst) defines units, species, cell geometry and unwrapped positions in a stream. LAMMPS text dumps with explicit full periodicity, using unwrapped Cartesian coordinates or wrapped coordinates and image flags. Orthorhombic and restricted triclinic cells are supported. [Periodic geometry and input formats](docs/sphinx/source/periodic-geometry.rst)
+- **Reader:** The [portable frames interface](docs/sphinx/source/portable-frames.rst) defines units, species, cell geometry and unwrapped positions in a stream. The native LAMMPS reader accepts Cartesian and scaled coordinates in fully periodic orthorhombic and restricted triclinic cells. Wrapped positions require all three image flags. [Periodic geometry and input formats](docs/sphinx/source/periodic-geometry.rst)
 - **Streaming and restart:** Configure periodic output with `flush_every_frames` or `flush_every_seconds`. Checkpoint recovery supports exact MSD on a bounded offline window and multitau MSD in offline or follow mode. [Checkpoint configuration and migration](docs/sphinx/source/checkpoint-follow.rst)
 - **Topology:** optional loading of LAMMPS data `masses/bonds/angles/dihedrals/impropers`, audited in `results.json`.
 - **Selection:** `[groups]` + `[topo_groups]` + boolean combination (`& | !`) with dynamic-selection auditing.

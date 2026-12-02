@@ -116,6 +116,8 @@ if(BUILD_TESTING)
   if(Python3_Interpreter_FOUND)
     add_test(NAME frames_adapter COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/frames_adapter.py" "$<TARGET_FILE:pilots>")
+    add_test(NAME lammps_scaled_positions COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/lammps_scaled_positions.py" "$<TARGET_FILE:pilots>")
     add_test(NAME simple_liquid_coordination COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/simple_liquid.py" "$<TARGET_FILE:pilots>")
     add_test(NAME cylindrical_geometry COMMAND "${Python3_EXECUTABLE}"

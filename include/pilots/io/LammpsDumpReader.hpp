@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <csignal>
@@ -85,12 +86,12 @@ private:
     int type = -1;
     int mol = -1;
 
-    int xu = -1, yu = -1, zu = -1;
-    int x = -1, y = -1, z = -1;
-    int ix = -1, iy = -1, iz = -1;
-
-    bool have_unwrapped() const { return xu >= 0 && yu >= 0 && zu >= 0; }
-    bool have_wrapped_with_images() const { return x >= 0 && y >= 0 && z >= 0 && ix >= 0 && iy >= 0 && iz >= 0; }
+    // Select one complete representation per frame. Wrapped positions require
+    // image flags, even on the first frame of a trajectory.
+    std::array<int,3> position_columns{-1, -1, -1};
+    std::array<int,3> image_columns{-1, -1, -1};
+    bool scaled = false;
+    bool wrapped = false;
   };
 
   std::string path_;

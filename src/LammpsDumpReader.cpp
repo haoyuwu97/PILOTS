@@ -191,9 +191,10 @@ bool LammpsDumpReader::next(Frame& frame) {
           if (follow_ && ifs_.eof()) throw NeedMoreData{};
           throw die("unexpected EOF while reading ITEM: ATOMS header");
         }
+        // An unterminated header may still acquire columns. Cache only a
+        // complete line so the retry does not see an artificial schema change.
+        if (follow_ && ifs_.eof()) throw NeedMoreData{};
         if (line.rfind("ITEM: ATOMS", 0) != 0) {
-          // In follow mode, a partially-written header line at EOF should be treated as incomplete data.
-          if (follow_ && ifs_.eof()) throw NeedMoreData{};
           throw die("expected 'ITEM: ATOMS ...' but got: " + line);
         }
         parse_atoms_header_(line);
@@ -223,10 +224,6 @@ bool LammpsDumpReader::next(Frame& frame) {
           const auto fid = extra_specs_[e].fid;
           frame.mark_extra_present(fid);
           extra_ptrs[e] = frame.ensure_extra_storage(fid).data();
-        }
-
-        if (!col_.have_unwrapped() && !col_.have_wrapped_with_images()) {
-          throw die("dump must contain either (xu,yu,zu) or (x,y,z) with (ix,iy,iz)");
         }
 
         if (frame.natoms != natoms_) {
@@ -267,22 +264,8 @@ bool LammpsDumpReader::next(Frame& frame) {
           int type = 0;
           std::int64_t mol = 0;
 
-          double xu = 0.0, yu = 0.0, zu = 0.0;
-          double x = 0.0, y = 0.0, z = 0.0;
-          std::int64_t ix = 0, iy = 0, iz = 0;
-
-          bool have_id = false;
-          bool have_type = col_.type < 0;
-          bool have_mol  = col_.mol < 0;
-          bool have_xu = !col_.have_unwrapped();
-          bool have_yu = !col_.have_unwrapped();
-          bool have_zu = !col_.have_unwrapped();
-          bool have_x  = col_.have_unwrapped();
-          bool have_y  = col_.have_unwrapped();
-          bool have_z  = col_.have_unwrapped();
-          bool have_ix = col_.have_unwrapped();
-          bool have_iy = col_.have_unwrapped();
-          bool have_iz = col_.have_unwrapped();
+          std::array<double,3> position{};
+          std::array<std::int64_t,3> images{};
 
           while (next_token(p, end, tok)) {
             if (col_idx == col_.id) {
@@ -290,96 +273,46 @@ bool LammpsDumpReader::next(Frame& frame) {
                 if (follow_ && ifs_.eof()) throw NeedMoreData{};
                 throw die("failed to parse id");
               }
-              have_id = true;
             } else if (col_idx == col_.type) {
               if (!parse_int(tok, type)) {
                 throw die("failed to parse type at timestep " + std::to_string(frame.timestep));
               }
-              have_type = true;
             } else if (col_idx == col_.mol) {
               if (!parse_int(tok, mol)) {
                 throw die("failed to parse mol at timestep " + std::to_string(frame.timestep));
               }
-              have_mol = true;
             }
-            // Extra scalar fields (auto-captured from header)
-            if (!extra_specs_.empty() && col_idx >= 0 && col_idx < static_cast<int>(extra_slot_by_col_.size())) {
+            const auto coord = std::find(col_.position_columns.begin(), col_.position_columns.end(), col_idx);
+            const bool is_position = coord != col_.position_columns.end();
+            double scalar = 0.0;
+            if (is_position) {
+              if (!parse_finite_coordinate(tok, scalar)) {
+                if (follow_ && ifs_.eof()) throw NeedMoreData{};
+                throw die("failed to parse finite coordinate '" + atoms_fields_first_[col_idx] + "'");
+              }
+              position[coord - col_.position_columns.begin()] = scalar;
+            } else if (col_.wrapped) {
+              const auto image = std::find(col_.image_columns.begin(), col_.image_columns.end(), col_idx);
+              if (image != col_.image_columns.end() && !parse_int(tok, images[image - col_.image_columns.begin()])) {
+                if (follow_ && ifs_.eof()) throw NeedMoreData{};
+                throw die("failed to parse image flag '" + atoms_fields_first_[col_idx] + "'");
+              }
+            }
+
+            // Scaled coordinates have always been accessible as raw extra
+            // fields. Share the parsed value when this is also the active form.
+            if (col_idx < expected_cols) {
               const int slot = extra_slot_by_col_[col_idx];
               if (slot >= 0) {
-                double v = 0.0;
-                if (!parse_double(tok, v)) {
+                if (!is_position && !parse_double(tok, scalar)) {
                   if (follow_ && ifs_.eof()) throw NeedMoreData{};
-                  throw die("failed to parse extra field '" + extra_specs_[static_cast<std::size_t>(slot)].name + "'");
+                  throw die("failed to parse extra field '" + extra_specs_[slot].name + "'");
                 }
-                extra_values[static_cast<std::size_t>(slot)] = v;
-              }
-            }
-            if (col_.have_unwrapped()) {
-              if (col_idx == col_.xu) {
-                if (!parse_finite_coordinate(tok, xu)) {
-                  if (follow_ && ifs_.eof()) throw NeedMoreData{};
-                  throw die("failed to parse xu");
-                }
-                have_xu = true;
-              } else if (col_idx == col_.yu) {
-                if (!parse_finite_coordinate(tok, yu)) {
-                  if (follow_ && ifs_.eof()) throw NeedMoreData{};
-                  throw die("failed to parse yu");
-                }
-                have_yu = true;
-              } else if (col_idx == col_.zu) {
-                if (!parse_finite_coordinate(tok, zu)) {
-                  if (follow_ && ifs_.eof()) throw NeedMoreData{};
-                  throw die("failed to parse zu");
-                }
-                have_zu = true;
-              }
-            } else {
-              if (col_idx == col_.x) {
-                if (!parse_finite_coordinate(tok, x)) {
-                  if (follow_ && ifs_.eof()) throw NeedMoreData{};
-                  throw die("failed to parse x");
-                }
-                have_x = true;
-              } else if (col_idx == col_.y) {
-                if (!parse_finite_coordinate(tok, y)) {
-                  if (follow_ && ifs_.eof()) throw NeedMoreData{};
-                  throw die("failed to parse y");
-                }
-                have_y = true;
-              } else if (col_idx == col_.z) {
-                if (!parse_finite_coordinate(tok, z)) {
-                  if (follow_ && ifs_.eof()) throw NeedMoreData{};
-                  throw die("failed to parse z");
-                }
-                have_z = true;
-              } else if (col_idx == col_.ix) {
-                if (!parse_int(tok, ix)) {
-                  if (follow_ && ifs_.eof()) throw NeedMoreData{};
-                  throw die("failed to parse ix");
-                }
-                have_ix = true;
-              } else if (col_idx == col_.iy) {
-                if (!parse_int(tok, iy)) {
-                  if (follow_ && ifs_.eof()) throw NeedMoreData{};
-                  throw die("failed to parse iy");
-                }
-                have_iy = true;
-              } else if (col_idx == col_.iz) {
-                if (!parse_int(tok, iz)) {
-                  if (follow_ && ifs_.eof()) throw NeedMoreData{};
-                  throw die("failed to parse iz");
-                }
-                have_iz = true;
+                extra_values[slot] = scalar;
               }
             }
 
             ++col_idx;
-          }
-
-          if (!have_id || !have_type || !have_mol || !have_xu || !have_yu || !have_zu || !have_x || !have_y || !have_z || !have_ix || !have_iy || !have_iz) {
-            if (follow_ && ifs_.eof()) throw NeedMoreData{};
-            throw die("atom line missing required fields (incomplete line)");
           }
 
           if (expected_cols > 0 && col_idx != expected_cols) {
@@ -388,15 +321,19 @@ bool LammpsDumpReader::next(Frame& frame) {
             throw die("atom line column count mismatch vs ATOMS header");
           }
 
-          double ux, uy, uz;
-          if (col_.have_unwrapped()) {
-            ux = xu; uy = yu; uz = zu;
-          } else {
-            auto u = frame.box.unwrap(x, y, z, ix, iy, iz);
-            ux = u[0]; uy = u[1]; uz = u[2];
-            if (!std::isfinite(ux) || !std::isfinite(uy) || !std::isfinite(uz)) {
-              throw die("non-finite Cartesian position after applying image flags");
+          if (col_.scaled) {
+            if (col_.wrapped) {
+              for (std::size_t axis = 0; axis < 3; ++axis) {
+                position[axis] += static_cast<double>(images[axis]);
+              }
             }
+            position = frame.box.from_lambda(position[0], position[1], position[2]);
+          } else if (col_.wrapped) {
+            position = frame.box.unwrap(position[0], position[1], position[2], images[0], images[1], images[2]);
+          }
+          const auto& [ux, uy, uz] = position;
+          if (!std::isfinite(ux) || !std::isfinite(uy) || !std::isfinite(uz)) {
+            throw die("non-finite Cartesian position after coordinate conversion");
           }
 
           if (first_frame_) {
@@ -677,23 +614,45 @@ void LammpsDumpReader::parse_atoms_header_(const std::string& atoms_header_line)
 
   col_ = ColSpec{};
 
-  // Fields start at toks[2]
-  for (std::size_t i = 2; i < toks.size(); ++i) {
-    const std::string_view name = toks[i];
-    const int idx = static_cast<int>(i - 2);
+  auto column = [&](std::string_view name) -> int {
+    const auto first = toks.begin() + 2;
+    const auto it = std::find(first, toks.end(), name);
+    if (it == toks.end()) return -1;
+    if (std::find(it + 1, toks.end(), name) != toks.end()) {
+      throw die("duplicate ATOMS column '" + std::string(name) + "'");
+    }
+    return static_cast<int>(it - first);
+  };
+  col_.id = column("id");
+  col_.type = column("type");
+  col_.mol = std::max(column("mol"), column("molecule"));
+  col_.image_columns = {column("ix"), column("iy"), column("iz")};
 
-    if (name == "id") col_.id = idx;
-    else if (name == "type") col_.type = idx;
-    else if (name == "mol" || name == "molecule") col_.mol = idx;
-    else if (name == "xu") col_.xu = idx;
-    else if (name == "yu") col_.yu = idx;
-    else if (name == "zu") col_.zu = idx;
-    else if (name == "x") col_.x = idx;
-    else if (name == "y") col_.y = idx;
-    else if (name == "z") col_.z = idx;
-    else if (name == "ix") col_.ix = idx;
-    else if (name == "iy") col_.iy = idx;
-    else if (name == "iz") col_.iz = idx;
+  auto complete = [](const std::array<int,3>& columns) {
+    return std::all_of(columns.begin(), columns.end(), [](int index) { return index >= 0; });
+  };
+  const bool have_images = complete(col_.image_columns);
+  const std::array<int,3> xu{column("xu"), column("yu"), column("zu")};
+  const std::array<int,3> x{column("x"), column("y"), column("z")};
+  const std::array<int,3> xsu{column("xsu"), column("ysu"), column("zsu")};
+  const std::array<int,3> xs{column("xs"), column("ys"), column("zs")};
+  // Preserve Cartesian precedence for dumps carrying several representations.
+  if (complete(xu)) {
+    col_.position_columns = xu;
+  } else if (complete(x) && have_images) {
+    col_.position_columns = x;
+    col_.wrapped = true;
+  } else if (complete(xsu)) {
+    col_.position_columns = xsu;
+    col_.scaled = true;
+  } else if (complete(xs) && have_images) {
+    col_.position_columns = xs;
+    col_.scaled = true;
+    col_.wrapped = true;
+  } else {
+    if (follow_ && ifs_.eof()) throw NeedMoreData{};
+    throw die("required complete coordinates: (xu,yu,zu) or (xsu,ysu,zsu), "
+              "or (x,y,z) or (xs,ys,zs) with all image flags (ix,iy,iz)");
   }
 
   if (col_.id < 0) {

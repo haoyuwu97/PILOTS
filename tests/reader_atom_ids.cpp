@@ -130,6 +130,27 @@ void check_unterminated_id(const fs::path& path) {
           "follow did not recover the completed ID");
 }
 
+void check_partial_scaled_header(const fs::path& path) {
+  // The ending "zs" is the beginning of "zsu" in the writer's next batch.
+  write_dump(path, "ITEM: TIMESTEP\n42\nITEM: NUMBER OF ATOMS\n1\n"
+                   "ITEM: BOX BOUNDS pp pp pp\n-2 6\n3 7\n-8 8\n"
+                   "ITEM: ATOMS id xsu ysu zs");
+  pilots::LammpsDumpReader reader(path.string());
+  pilots::Frame data;
+  volatile std::sig_atomic_t stop = 1;
+  reader.set_stop_flag(&stop);
+  reader.set_follow(true);
+  require(!reader.next(data) && reader.tell_offset() == 0,
+          "partial scaled header published the first frame");
+  write_dump(path, "u\n31 1.25 -0.5 0.75\n", std::ios::app);
+  reader.seek_offset(0);
+  require(reader.next(data) && data.timestep == 42 && data.id.at(0) == 31 &&
+          data.xu.at(0) == 8 && data.yu.at(0) == 1 && data.zu.at(0) == 4,
+          "follow did not recover the completed scaled header and coordinates");
+  require(data.require_dfield("xsu")[0] == 1.25 && data.require_dfield("zsu")[0] == 0.75,
+          "scaled input fields lost their original fractional values");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -156,6 +177,7 @@ int main(int argc, char** argv) {
     check_identity_change_offset(path);
     check_partial_retry(path);
     check_unterminated_id(path);
+    check_partial_scaled_header(path);
     fs::remove(path);
     fs::remove(dir);
   } catch (const std::exception& error) {

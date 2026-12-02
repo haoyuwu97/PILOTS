@@ -194,3 +194,37 @@ Averaging the costs would underestimate that integral whenever the
 costs vary within a group. Conservation here applies to the fixed-field,
 ideal dilute equilibrium limit. It does not imply that the coarse grid
 preserves transient fluxes or a coupled electrostatic solution.
+
+## Export fixed-box z histograms
+
+Install NumPy separately to use this adapter. Supply the expected SHA-256
+of the entire ZIP from your source record. Choose a member prefix and
+declare the parent, model, protocol, time per simulation step and length unit.
+
+```python
+from pilotsio.histograms import export_counts
+
+export_counts("histograms.zip", "results/run1", "counts.json",
+              source_sha256=expected_digest, species=("a", "b"),
+              parent_id="p1", model_id="m1", protocol_id="c1",
+              dt_fs=0.5, length_unit="angstrom", cells=8, expected_frames=32)
+```
+
+Under the prefix, `histogram_mapping.json` must assign all types exactly
+once in `species_type_ids`. The file `per_frame_z_histograms.npz` must
+contain ordered `steps`, unique `type_ids`, fixed `box_lo` and `box_L`
+arrays of shape [frames, 3], and zero-based `raw_counts_i` [types, bins]
+and `raw_z_edges_i` [bins + 1] for each frame. Edges must span the
+absolute z bounds and match across frames. Each type must retain its
+inventory. Folded histograms are ignored.
+
+The adapter rounds evenly spaced raw edge indices to the nearest integer
+(ties to even) and sums whole bins. The new JSON file uses schema
+`pilotsio.raw_z_counts.v1`. It records the declarations, digest, prefix,
+selected type IDs, original steps, absolute `edges_A`, `raw_edge_indices`,
+box vectors and integer `counts` [frame, species, cell] in requested
+species order. Cell widths and step gaps may vary. Counts refer to
+mapped entries and imply no molecular grouping or charge assignment.
+The adapter refuses to overwrite an existing file. To reproduce the
+export without installing the package, copy `histograms.py` and import
+`export_counts` from `histograms` with NumPy installed.

@@ -20,6 +20,7 @@ dependencies = []
 
 [project.optional-dependencies]
 pandas = ["pandas>=1.5"]
+histograms = ["numpy>=1.22"]
 
 [tool.setuptools.packages.find]
 where = ["."]

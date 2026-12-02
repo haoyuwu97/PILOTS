@@ -383,3 +383,53 @@ When an allocation is supplied, the result includes
 The digest and steps describe the shape source only. Record the origin of
 external fractions separately. Using a later observation as the allocation
 conditions the result on that observation.
+
+### Export a chronological series from the source ZIP
+
+Install the histograms extra with `python -m pip install ".[histograms]"`
+from this directory. The series exporter calls `export_blocks` for one
+parent and `project` for each complete block. It uses each block's observed
+distribution without mixing or external inventory assignments. The caller
+supplies the interface edge, orientation, geometry and whole-device means.
+Keep the receipt with the CSV to retain parent, model and clock information.
+
+For example, save this as `series.json` after supplying the trusted
+archive SHA-256 and adapting the values to your data.
+
+```json
+{
+  "folded": {
+    "prefix": "s", "source_sha256": "<64 lowercase hex digits>",
+    "parent_id": "p", "model_id": "m", "protocol_id": "r",
+    "dt_fs": 2, "length_unit": "angstrom", "species": ["A"],
+    "fold_coordinate": "center 1, exterior 0",
+    "block_size": 2, "expected_frames": 4, "expected_bins": 2
+  },
+  "layers": {
+    "interface_bin": 1, "reverse": true,
+    "layer_names": ["solid", "liquid"], "thickness_nm": [1, 3],
+    "cells": [1, 2], "mean_mol_m3": {"A": 3}
+  }
+}
+```
+
+```sh
+python -I -m pilotsio.series input.zip series.json new.csv > receipt.json
+```
+
+In Python, `pilotsio.series.export_series(archive, output, **config)` returns
+the receipt. Choose a new CSV path. Rows follow zero-based block, declared
+species order and zero-based device cell. Each row gives the first and last
+saved step, layer name, left and right cell edges in nm and concentration
+in mol/m³. Frames receive equal weight even across gaps. Adjacent blocks
+may be correlated.
+
+The receipt gives the verified ZIP digest, both configuration objects,
+per-frame inventories in species order and the number of complete blocks.
+`document_sha256` identifies the temporary folded JSON. `profiles_sha256`
+hashes the complete layer profiles in chronological order, each encoded
+as compact, sorted UTF-8 JSON with a trailing LF as in `pilotsio.layers`.
+`csv_sha256` hashes the UTF-8 CSV bytes including the header and LF endings.
+The exporter holds the CSV in memory and revalidates the folded document
+for each block. Use it with compact block series.
+Run `python -I tests/installed_series.py` for a manufactured ZIP example.

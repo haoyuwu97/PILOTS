@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <iomanip>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -702,6 +703,17 @@ public:
     od.x_unit = "fractional_coordinate";
     od.columns = {"u_bin", "v_bin", "u_center_frac", "v_center_frac", "mean_weight", "mean_density", "n_frames"};
     md.outputs.push_back(std::move(od));
+    md.params["axis_u"] = axis1d_name(opt_.axis_u);
+    md.params["axis_v"] = axis1d_name(opt_.axis_v);
+    md.params["n_u_bins"] = std::to_string(opt_.n_u_bins);
+    md.params["n_v_bins"] = std::to_string(opt_.n_v_bins);
+    md.params["mode"] = weight_mode_name(opt_.mode);
+    if (opt_.mode == WeightMode::Charge) md.params["charge_field"] = opt_.charge_field;
+    md.params["frame_start"] = std::to_string(opt_.range.frame_start);
+    md.params["frame_end"] = std::to_string(opt_.range.frame_end);
+    md.params["periodic_boundaries"] = "pp pp pp";
+    md.params["density_normalization"] = "mean_over_frames(cell_weight / (box_volume / (n_u_bins * n_v_bins)))";
+    if (have_anchor_) md.params["anchor_selection"] = anchor_name_owned_;
     md.params["slab_axis"] = axis1d_name(opt_.slab.axis);
     md.params["slab_align_recenter"] = opt_.slab.slab_align_recenter ? "true" : "false";
     md.params["halfcell_fold"] = opt_.slab.halfcell_fold ? "true" : "false";
@@ -715,20 +727,50 @@ public:
     const auto yu = frame.require_dfield("yu");
     const auto zu = frame.require_dfield("zu");
     const auto q = (opt_.mode == WeightMode::Charge) ? frame.require_dfield(opt_.charge_field) : std::span<const double>();
+    frame.box.validate();
+    // A folded bin combines both branches, so its full-depth volume is unchanged.
+    const double vbin = box_volume(frame.box) / static_cast<double>(weight_sum_.size());
+    if (!(vbin > 0.0) || !std::isfinite(vbin))
+      throw std::runtime_error("2d_map: bin volume must be finite and positive");
+    const auto check_coord = [&](std::size_t i) {
+      if (!std::isfinite(xu[i]) || !std::isfinite(yu[i]) || !std::isfinite(zu[i]))
+        throw std::runtime_error("2d_map: nonfinite coordinate at timestep " + std::to_string(frame.timestep));
+    };
+    if (opt_.slab.slab_align_recenter)
+      for (const std::size_t i : anchor_sel_.idx) check_coord(i);
     const auto tf = make_slab_frame_transform(frame, have_anchor_ ? &anchor_sel_ : nullptr, opt_.slab);
-    const double vbin = box_volume(frame.box) / static_cast<double>(opt_.n_u_bins * opt_.n_v_bins);
+    const bool transform = opt_.slab.slab_align_recenter || opt_.slab.halfcell_fold;
+    const bool orthogonal = !frame.box.triclinic ||
+                            (frame.box.xy == 0.0 && frame.box.xz == 0.0 && frame.box.yz == 0.0);
     for (const std::size_t i : sel_.idx) {
+      check_coord(i);
       double w = 1.0;
       if (opt_.mode == WeightMode::Charge) w = q[i];
       else if (opt_.mode == WeightMode::Mass) w = mass_by_atom_.at(i);
-      const auto frac = [&](Axis1D axis) {
-        return transformed_fraction_for_axis(&tf, frame.box, xu[i], yu[i], zu[i], axis);
+      if (!std::isfinite(w))
+        throw std::runtime_error(std::string("2d_map: nonfinite ") + weight_mode_name(opt_.mode) +
+                                 " at timestep " + std::to_string(frame.timestep));
+      const auto bin = [&](Axis1D axis, std::size_t n) {
+        if (orthogonal && !(transform && axis == tf.axis)) {
+          if (axis == Axis1D::X) return periodic_bin(xu[i], frame.box.xlo, frame.box.xhi, n);
+          if (axis == Axis1D::Y) return periodic_bin(yu[i], frame.box.ylo, frame.box.yhi, n);
+          return periodic_bin(zu[i], frame.box.zlo, frame.box.zhi, n);
+        }
+        const double f = transformed_fraction_for_axis(transform ? &tf : nullptr, frame.box,
+                                                        xu[i], yu[i], zu[i], axis);
+        if (!std::isfinite(f))
+          throw std::runtime_error("2d_map: nonfinite fractional coordinate");
+        // The folded center lies exactly at 1. Guard against roundoff at either edge.
+        return std::min(static_cast<std::size_t>(std::clamp(f, 0.0, 1.0) * static_cast<double>(n)), n - 1);
       };
-      const std::size_t ub = std::min<std::size_t>(static_cast<std::size_t>(std::floor(frac(opt_.axis_u) * static_cast<double>(opt_.n_u_bins))), opt_.n_u_bins - 1);
-      const std::size_t vb = std::min<std::size_t>(static_cast<std::size_t>(std::floor(frac(opt_.axis_v) * static_cast<double>(opt_.n_v_bins))), opt_.n_v_bins - 1);
-      weight_sum_[ub * opt_.n_v_bins + vb] += w;
-      density_sum_[ub * opt_.n_v_bins + vb] += w / vbin;
+      const std::size_t idx = bin(opt_.axis_u, opt_.n_u_bins) * opt_.n_v_bins + bin(opt_.axis_v, opt_.n_v_bins);
+      weight_sum_[idx] += w;
+      density_sum_[idx] += w / vbin;
+      if (!std::isfinite(weight_sum_[idx]) || !std::isfinite(density_sum_[idx]))
+        throw std::runtime_error("2d_map: weight or density sum overflow");
     }
+    if (n_frames_ == 0) first_timestep_ = frame.timestep;
+    last_timestep_ = frame.timestep;
     ++n_frames_;
   }
   void flush_partial() override {
@@ -736,15 +778,18 @@ public:
     util::atomic_write_text(output_path_, [&](std::ostream& ofs) {
       ofs << "# PILOTS: projected 2D map\n";
       ofs << "# axes: " << axis1d_name(opt_.axis_u) << ", " << axis1d_name(opt_.axis_v) << "; mode: " << weight_mode_name(opt_.mode) << "\n";
+      ofs << "# first_timestep: " << (n_frames_ ? std::to_string(first_timestep_) : "N/A") << '\n';
+      ofs << "# last_timestep: " << (n_frames_ ? std::to_string(last_timestep_) : "N/A") << '\n';
       ofs << "# columns: u_bin v_bin u_center_frac v_center_frac mean_weight mean_density n_frames\n";
+      const double frames = n_frames_ ? static_cast<double>(n_frames_) : std::numeric_limits<double>::quiet_NaN();
       for (std::size_t ub = 0; ub < opt_.n_u_bins; ++ub) {
         for (std::size_t vb = 0; vb < opt_.n_v_bins; ++vb) {
           const std::size_t idx = ub * opt_.n_v_bins + vb;
           ofs << ub << ' ' << vb << ' '
               << std::setprecision(17) << (static_cast<double>(ub) + 0.5) / static_cast<double>(opt_.n_u_bins) << ' '
               << std::setprecision(17) << (static_cast<double>(vb) + 0.5) / static_cast<double>(opt_.n_v_bins) << ' '
-              << std::setprecision(17) << (n_frames_ > 0 ? weight_sum_[idx] / static_cast<double>(n_frames_) : 0.0) << ' '
-              << std::setprecision(17) << (n_frames_ > 0 ? density_sum_[idx] / static_cast<double>(n_frames_) : 0.0) << ' '
+              << std::setprecision(17) << weight_sum_[idx] / frames << ' '
+              << std::setprecision(17) << density_sum_[idx] / frames << ' '
               << n_frames_ << '\n';
         }
       }
@@ -752,6 +797,21 @@ public:
   }
   void finalize() override { if (!opt_.range.dry_run) flush_partial(); }
 private:
+  // Reduce in Cartesian units first. Subtracting floor((x-lo)/L) from
+  // (x-lo)/L can shift an exact internal bin edge into the previous bin.
+  static std::size_t periodic_bin(double x, double lo, double hi, std::size_t n) {
+    const long double length = static_cast<long double>(hi) - lo;
+    long double dx = static_cast<long double>(x) - lo;
+    if (dx < 0.0L || dx >= length) {
+      dx = std::fmod(dx, length);
+      if (dx < 0.0L) dx += length;
+    }
+    const long double scaled = dx * static_cast<long double>(n) / length;
+    if (!std::isfinite(scaled))
+      throw std::runtime_error("2d_map: nonfinite fractional coordinate");
+    return std::min(static_cast<std::size_t>(scaled), n - 1);
+  }
+
   std::string instance_name_, output_path_, sel_name_owned_, anchor_name_owned_;
   SelectionView sel_, anchor_sel_{};
   Options opt_;
@@ -760,6 +820,7 @@ private:
   bool started_ = false;
   std::vector<double> weight_sum_, density_sum_;
   std::size_t n_frames_ = 0;
+  std::int64_t first_timestep_ = 0, last_timestep_ = 0;
 };
 
 class InterfaceExcessMeasure final : public IMeasure {
@@ -1062,25 +1123,43 @@ std::unique_ptr<IMeasure> map2d_create(const IniConfig& cfg,
   const std::string comb = cfg.get_string(section, "combine", std::optional<std::string>("A&T"));
   SelectionView sel = get_static_combined_view(*env.selection_provider, frame0, group, topo, comb, "2d_map");
   const auto mode = parse_weight_mode(cfg.get_string(section, "mode", std::optional<std::string>("number")));
-  std::vector<double> mass_by_atom(frame0.natoms, 1.0);
-  if (mode == WeightMode::Mass) mass_by_atom = mass_by_atom_from_config(cfg, section, frame0, sysctx);
   const fs::path out = measure_ext::resolve_measure_output_path(cfg, section, env, "output", "2d_map.dat");
   Map2DMeasure::Options opt;
   opt.range.frame_start = cfg.get_int64(section, "frame_start", std::optional<std::int64_t>(0));
   opt.range.frame_end = cfg.get_int64(section, "frame_end", std::optional<std::int64_t>(-1));
+  if (opt.range.frame_start < 0 || (opt.range.frame_end != -1 && opt.range.frame_end < opt.range.frame_start))
+    throw std::runtime_error("2d_map: frame_start must be >= 0 and frame_end must be -1 or >= frame_start");
   opt.range.dry_run = env.dry_run;
   opt.axis_u = parse_axis1d(cfg.get_string(section, "axis_u", std::optional<std::string>("x")));
   opt.axis_v = parse_axis1d(cfg.get_string(section, "axis_v", std::optional<std::string>("y")));
+  if (opt.axis_u == opt.axis_v)
+    throw std::runtime_error("2d_map: axis_u and axis_v must be distinct");
   opt.slab.axis = cfg.has_key(section, "slab_axis")
       ? parse_axis1d(cfg.get_string(section, "slab_axis"))
       : opt.axis_u;
   opt.slab.slab_align_recenter = cfg.get_bool(section, "slab_align_recenter", std::optional<bool>(false));
   opt.slab.halfcell_fold = cfg.get_bool(section, "halfcell_fold", std::optional<bool>(false));
   opt.slab.target_center_frac = cfg.get_double(section, "target_center_frac", std::optional<double>(0.5));
-  opt.n_u_bins = static_cast<std::size_t>(cfg.get_int64(section, "n_u_bins", std::optional<std::int64_t>(100)));
-  opt.n_v_bins = static_cast<std::size_t>(cfg.get_int64(section, "n_v_bins", std::optional<std::int64_t>(100)));
+  if (!std::isfinite(opt.slab.target_center_frac))
+    throw std::runtime_error("2d_map: target_center_frac must be finite");
+  if ((opt.slab.slab_align_recenter || opt.slab.halfcell_fold) &&
+      opt.slab.axis != opt.axis_u && opt.slab.axis != opt.axis_v)
+    throw std::runtime_error("2d_map: a transformed slab_axis must match axis_u or axis_v");
+  const auto nu = cfg.get_int64(section, "n_u_bins", std::optional<std::int64_t>(100));
+  const auto nv = cfg.get_int64(section, "n_v_bins", std::optional<std::int64_t>(100));
+  if (nu <= 0 || nv <= 0)
+    throw std::runtime_error("2d_map: n_u_bins and n_v_bins must be positive");
+  // Check before narrowing to size_t or multiplying. Each cell needs two doubles.
+  const auto max_cells = std::min(std::vector<double>().max_size(),
+                                  std::numeric_limits<std::size_t>::max() / (2 * sizeof(double)));
+  if (static_cast<std::uint64_t>(nu) > max_cells / static_cast<std::uint64_t>(nv))
+    throw std::runtime_error("2d_map: n_u_bins * n_v_bins would overflow grid storage");
+  opt.n_u_bins = static_cast<std::size_t>(nu);
+  opt.n_v_bins = static_cast<std::size_t>(nv);
   opt.mode = mode;
   opt.charge_field = cfg.get_string(section, "charge_field", std::optional<std::string>("q"));
+  std::vector<double> mass_by_atom;
+  if (mode == WeightMode::Mass) mass_by_atom = mass_by_atom_from_config(cfg, section, frame0, sysctx);
   auto anchor_sel = build_optional_anchor_selection(cfg, section, *env.selection_provider, frame0, sel,
                                                     measure_ext::slab_transform_requested(cfg, section), "2d_map");
   return std::make_unique<Map2DMeasure>(instance, out.string(), sel, anchor_sel, opt, std::move(mass_by_atom));

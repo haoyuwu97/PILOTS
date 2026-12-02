@@ -837,6 +837,69 @@ Anisotropy, geometry, dynamic heterogeneity, and local structure
 **Meaning**
   Direction-resolved density / weight maps and Gibbs-style interfacial excess estimates.
 
+**Signed volume charge in a time window**
+
+Given periodic coordinates and a per-atom charge column, add the following
+section to the trajectory configuration. A second instance with a distinct
+output name can collect a different selection or window during the same pass.
+
+.. code-block:: ini
+
+   [measure.first_map]
+   type = 2d_map
+   group = all
+   mode = charge
+   charge_field = q
+   axis_u = x
+   axis_v = z
+   n_u_bins = 6
+   n_v_bins = 28
+   frame_start = 0
+   frame_end = 4
+   output = first_map.dat
+
+Frame indices start at zero and both endpoints are included. The default
+end index of -1 means through the end of the input. The descriptor in
+``results.json`` records the requested range and projection. The text header
+gives the first and last contributing timesteps, and ``n_frames`` gives the
+observed count. With no contributing frames the endpoints read ``N/A`` and
+both means are NaN. Older builds wrote zero for an empty map. Check for a
+successful run, the expected count and the time support before use.
+
+For an unfolded map, each cell covers two fractional-coordinate intervals and
+the entire third lattice direction. Wrapping is periodic on all three axes.
+On a tilted cell the axes label fractional coordinates in the lattice basis.
+When recentering or folding is enabled, the slab axis must be one of the two
+plotted axes. Folding combines both halves and loses their separate locations.
+
+For an untransformed orthogonal direction, binning now reduces the Cartesian
+offset modulo the box length before scaling to the grid. This corrects
+roundoff at internal bin edges after periodic crossings. Atoms exactly on an
+internal edge belong to the higher bin. This can change individual cells
+relative to older outputs while leaving the total unchanged. Accuracy is
+limited by the precision of the supplied coordinates and their unwrapping.
+
+With cell charge :math:`Q_{ct}=\sum_{i\in c(t)}q_{it}`, box volume
+:math:`V_t` and :math:`B=n_u n_v` cells, the returned quantities are
+
+.. math::
+
+   \mathrm{mean\_weight}_c = \frac{1}{F}\sum_t Q_{ct},
+   \qquad
+   \mathrm{mean\_density}_c = \frac{1}{F}\sum_t \frac{B Q_{ct}}{V_t}.
+
+Each saved frame has equal weight, even on an irregular timeline. Summing
+``mean_weight`` over the grid gives the mean total selected charge. With a
+changing box, integrate each instantaneous density using its own cell volume.
+Charges retain both signs and can differ within a type. Units follow the
+configured charge field and the reader's length unit. For elementary charges
+and angstroms, multiply ``mean_density`` by 1000 to obtain e/nm³.
+
+Use a static selection and check which particles it includes before coupling
+the field to a continuum model. An all-atom map includes any explicit solvent
+and mobile ions. Neighboring cells and adjacent windows can be correlated.
+The map supplies neither a confidence interval nor checkpoint state.
+
 ``src/measures/RegisterHeterogeneity.cpp``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

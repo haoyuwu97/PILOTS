@@ -43,6 +43,13 @@ A typical layout is:
    intentionally irregular selection, omit this key. Step IDs must still
    increase throughout the input. See :doc:`trajectory-time`.
 
+``expected_frame_count``
+   Optional positive integer for an offline input. Use the total number of
+   frames in the exported file, including frames outside a measure's window.
+   This supplies the count to measures with an implicit end and lets PILOTS
+   check for missing or extra frames at the ends of a regular sequence.
+   See :doc:`trajectory-time` for verification and single-pass settings.
+
 ``output_dir``
    Directory for text outputs, ``results.json``, and checkpoints.
 

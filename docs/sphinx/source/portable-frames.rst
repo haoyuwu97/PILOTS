@@ -62,8 +62,9 @@ The results index records the reader in ``run.input_format`` and source and
 analysis units, species map and provenance in ``run.reader_metadata``. The
 interchange format carries positions and optional molecule memberships.
 Measures requiring bonds, charges or other inputs need those data separately.
-The v1 reader supports sequential offline analysis. Set an inclusive,
-zero-based ``frame_end`` for measures requiring a known finite frame range.
+The v1 reader supports sequential offline analysis. If a measure requires
+a finite range, supply the exported frame count as ``[general] expected_frame_count``
+or set an inclusive, zero-based ``frame_end`` for that measure.
 Live following and restart from a byte checkpoint are unsupported for this reader.
 
 Python and C++ entry points

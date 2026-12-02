@@ -640,6 +640,17 @@ int Runner::run_impl_(bool validate_only) {
   if (cfg_.has_key("general", "expected_timestep_stride")) {
     expected_stride = cfg_.get_int64("general", "expected_timestep_stride");
   }
+  std::optional<std::size_t> expected_frame_count;
+  if (cfg_.has_key("general", "expected_frame_count")) {
+    if (follow) {
+      throw std::runtime_error("general.expected_frame_count requires a fixed input (follow=false)");
+    }
+    const auto count = cfg_.get_int64("general", "expected_frame_count");
+    if (count <= 0 || !std::in_range<std::size_t>(count)) {
+      throw std::runtime_error("general.expected_frame_count must be a positive integer in range");
+    }
+    expected_frame_count = static_cast<std::size_t>(count);
+  }
 
   const std::size_t flush_every_frames = cfg_.get_size("general", "flush_every_frames", std::optional<std::size_t>(0));
   const double flush_every_seconds = cfg_.get_double("general", "flush_every_seconds", std::optional<double>(0.0));
@@ -727,6 +738,18 @@ int Runner::run_impl_(bool validate_only) {
     const bool ok = reader.next(first_frame);
     if (!ok) throw std::runtime_error("input contains 0 complete frames");
   }
+  // Reject impossible declarations before exact measures allocate their windows.
+  // These fixed-population text formats require at least an ID, three coordinates
+  // and three separators per atom. Other readers may use compressed data.
+  if (expected_frame_count && first_frame.natoms > 0 &&
+      (input_format == "lammps" || input_format == "lammps_metadata_v1" ||
+       input_format == "pilots_frames_v1")) {
+    std::error_code ec;
+    const auto bytes = fs::file_size(input_path, ec);
+    if (!ec && bytes > 0 && bytes / first_frame.natoms / 7 < *expected_frame_count) {
+      throw std::runtime_error("general.expected_frame_count cannot fit in the input file");
+    }
+  }
 
   // --- Groups/Selections ---
   std::unique_ptr<GroupRegistry> group_registry;
@@ -794,7 +817,7 @@ int Runner::run_impl_(bool validate_only) {
   MeasureBuildEnv env;
   env.cfg_dir = cfg_dir;
   env.input_path = input_path;
-  std::optional<std::size_t> counted_frames;
+  auto counted_frames = expected_frame_count;
   env.count_input_frames = [&] {
     if (!counted_frames) counted_frames = reader.count_frames();
     return *counted_frames;
@@ -1388,6 +1411,9 @@ int Runner::run_impl_(bool validate_only) {
     if (meta.frame_idx == 0 || meta.frame_idx > std::numeric_limits<std::size_t>::max()) {
       throw std::runtime_error("checkpoint frame count is out of range");
     }
+    if (expected_frame_count && meta.frame_idx > *expected_frame_count) {
+      throw std::runtime_error("checkpoint frame count exceeds general.expected_frame_count");
+    }
     {
       ScopedTimer tt(&t_reader);
       const bool rebuild_stats = frame_stats.frames != meta.frame_idx;
@@ -1492,6 +1518,7 @@ int Runner::run_impl_(bool validate_only) {
   idx.output_dir = output_dir_general.string();
   idx.dt = dt;
   idx.expected_timestep_stride = expected_stride;
+  idx.expected_frame_count = expected_frame_count;
   idx.follow = follow;
   idx.flush_every_frames = flush_every_frames;
   idx.flush_every_seconds = flush_every_seconds;
@@ -1685,6 +1712,10 @@ int Runner::run_impl_(bool validate_only) {
       ok = reader.next(frame);
     }
     if (!ok) break;
+    if (expected_frame_count && frame_idx >= *expected_frame_count) {
+      throw std::runtime_error("general.expected_frame_count=" + std::to_string(*expected_frame_count)
+                               + ", observed an extra frame at timestep " + std::to_string(frame.timestep));
+    }
 
     for (std::size_t i = 0; i < measures.size(); ++i) {
       ScopedTimer tm(&mp[i].on_frame_s);
@@ -1701,6 +1732,19 @@ int Runner::run_impl_(bool validate_only) {
       last_flush_frame = frame_idx;
       last_flush_t = total_timer.elapsed_seconds();
     }
+  }
+
+  if (expected_frame_count) {
+    if (g_stop) {
+      do_flush();
+      std::cerr << "[PILOTS] interrupted before expected_frame_count verification at EOF\n";
+      return 1;
+    }
+    if (frame_idx != *expected_frame_count) {
+      throw std::runtime_error("general.expected_frame_count=" + std::to_string(*expected_frame_count)
+                               + ", observed " + std::to_string(frame_idx) + " frames at EOF");
+    }
+    idx.frame_count_verified = true;
   }
 
   // Finalize measures

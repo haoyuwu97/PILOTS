@@ -219,6 +219,8 @@ struct ResultsIndex {
 
   std::vector<MeasureDescriptor> measures;
   std::vector<std::pair<std::string, MeasureProfiling>> measure_profiling; // instance -> timings
+  std::optional<std::size_t> expected_frame_count;
+  bool frame_count_verified = false;
 };
 
 inline std::string json_escape(const std::string& s) {
@@ -321,6 +323,11 @@ inline void write_results_json(const fs::path& out_path, const ResultsIndex& idx
     ofs << "    \"dt\": " << std::setprecision(17) << idx.dt << ",\n";
     ofs << "    \"expected_timestep_stride\": "
         << (idx.expected_timestep_stride ? std::to_string(*idx.expected_timestep_stride) : "null") << ",\n";
+    ofs << "    \"expected_frame_count\": "
+        << (idx.expected_frame_count ? std::to_string(*idx.expected_frame_count) : "null") << ",\n";
+    const char* count_status = "not_requested";
+    if (idx.expected_frame_count) count_status = idx.frame_count_verified ? "verified" : "pending";
+    ofs << "    \"frame_count_status\": " << q(count_status) << ",\n";
     ofs << "    \"threads\": " << idx.threads << ",\n";
     ofs << "    \"follow\": " << (idx.follow ? "true" : "false") << ",\n";
 

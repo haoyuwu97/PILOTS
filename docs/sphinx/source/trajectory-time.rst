@@ -31,6 +31,41 @@ The results index records the requested stride under
 A varying interval can be part of the sampling design. A modal stride inferred
 from the observed frames cannot establish completeness.
 
+Checking the frame count in one pass
+------------------------------------
+
+For a completed export, read the number of full frames from its manifest.
+Use the count for the actual file passed to PILOTS. In this example the
+manifest lists ten frames at a uniform stride of 600 integration steps.
+
+.. code-block:: ini
+
+   [general]
+   expected_frame_count = 10
+   expected_timestep_stride = 600
+
+Measures that need the total input size can now use it without a counting
+pass. For example, two exact MSD measures with implicit ends will use
+zero-based index 9 as their last frame. A measure with an explicit
+``frame_end`` retains its own window. The run checks the entire input even
+when every requested window ends early. Exact correlation stores the
+selected particles' history, so limit the window when memory is constrained.
+
+PILOTS records the declaration in ``run.expected_frame_count``. In the
+results index, ``run.frame_count_status`` is ``pending`` until a clean end
+of file confirms the count, then ``verified``. A missing or extra frame
+causes an error. A partial index or a successful ``--validate-config``
+alone cannot confirm completeness. The count check includes frames restored
+from a checkpoint. Omit the count for live ``follow`` mode. Without a
+declaration the status is ``not_requested``.
+
+Offline runs also compute a file fingerprint by default, in a separate
+pass. If you have already checked the immutable dump against an external
+checksum, set ``hash_input = false`` to avoid that pass. Retain the verified
+checksum with the results. A count and a stride cannot detect a file
+shifted by one whole time interval. Check the first and last step IDs
+against the manifest as well.
+
 Exact MSD on irregular frames
 -----------------------------
 

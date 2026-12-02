@@ -158,7 +158,10 @@ std::uint64_t LammpsDumpReader::prefix_hash() const {
 }
 
 bool LammpsDumpReader::read_line_(std::string& line) {
-  if (!std::getline(ifs_, line)) return false;
+  if (!std::getline(ifs_, line)) {
+    if (ifs_.bad() || !ifs_.eof()) throw die("error reading input");
+    return false;
+  }
   if (hash_prefix_) {
     // Binary mode preserves CR. getline consumes LF unless this was the last
     // unterminated line; hash precisely the bytes read from the stream.

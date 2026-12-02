@@ -139,8 +139,13 @@ for reproducibility.
    )
 
    res = run(cfg, dump="traj.dump", topology=None)
-   df = res.load_dataset_dataframe("msd")
-   print(df.head())
+   rows = res.load_msd_records("msd")
+   print(rows[:5])
+
+This method returns named rows with a nullable standard error and its
+sampling status. See :doc:`trajectory-time` for the block estimator and
+its limits. For other datasets, use ``load_dataset_table`` or the optional
+``load_dataset_dataframe`` to obtain raw numeric values.
 
 Validate-only (no side effects)
 ------------------------------------

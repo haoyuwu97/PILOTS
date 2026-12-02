@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Dict, List, Optional, Sequence, Union
@@ -108,6 +109,64 @@ class PilotsResults:
                     continue
                 rows.append([float(x) for x in s.split()])
         return rows
+
+    def load_msd_records(self, measure: Union[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Read named MSD rows, returning None for unavailable block SEMs.
+
+        Counts are integers. A block estimate describes within-run variation.
+        Block independence and uncertainty across trajectories require separate
+        evidence. Time and length conventions come from the run metadata.
+        """
+        m = self.find_measure(measure) if isinstance(measure, str) else measure
+        if m.get("type") != "msd" or self.schema_version() != "1.0":
+            raise ValueError("Expected an MSD measure in results schema 1.0")
+        cols = self.dataset_columns(m)
+        required = {"lag", "time", "msd", "count_pairs", "sem", "n_blocks", "mean_dtimestep"}
+        if not required.issubset(cols) or len(set(cols)) != len(cols) or "sem_status" in cols:
+            raise ValueError("Missing or ambiguous MSD columns")
+
+        params = m.get("params", {})
+        if "block_size" not in params:
+            raise ValueError("Missing MSD block_size")
+        block_size = int(str(params["block_size"]))
+        if block_size < 0:
+            raise ValueError("MSD block_size must be nonnegative")
+        # Older schema 1.0 files used the same estimator without these fields.
+        if (params.get("sem_method", "block_means") != "block_means"
+                or str(params.get("sem_min_blocks", "2")) != "2"
+                or str(params.get("sem_unavailable_value", "0")) != "0"):
+            raise ValueError("Unsupported MSD SEM convention")
+
+        records = []
+        with self.dataset_path(m).open(encoding="utf-8") as f:
+            for line_number, line in enumerate(f, 1):
+                fields = line.split()
+                if fields[:2] == ["#", "columns:"] and fields[2:] != cols:
+                    raise ValueError("MSD columns differ between the table and index")
+                if fields[:2] == ["#", "block_size:"] and fields[2:3] != [str(block_size)]:
+                    raise ValueError("MSD block_size differs between the table and index")
+                if not fields or fields[0].startswith("#"):
+                    continue
+                if len(fields) != len(cols):
+                    raise ValueError(f"Wrong MSD row width on line {line_number}")
+                row: Dict[str, Any] = {
+                    name: int(value) if name in ("count_pairs", "n_blocks") else float(value)
+                    for name, value in zip(cols, fields)
+                }
+                pairs, blocks = row["count_pairs"], row["n_blocks"]
+                if pairs <= 0 or blocks < 0 or blocks * block_size > pairs or (not block_size and blocks):
+                    raise ValueError(f"Invalid MSD count_pairs or n_blocks on line {line_number}")
+                if any(not math.isfinite(value) for value in row.values()) or row["sem"] < 0:
+                    raise ValueError(f"Invalid MSD value on line {line_number}")
+                if blocks < 2:
+                    if row["sem"] != 0:
+                        raise ValueError(f"SEM without sufficient blocks on line {line_number}")
+                    row["sem"] = None
+                    row["sem_status"] = "insufficient_blocks" if block_size else "disabled"
+                else:
+                    row["sem_status"] = "block_estimate"
+                records.append(row)
+        return records
 
     def load_dataset_dataframe(self, measure: Union[str, Dict[str, Any]], output_index: int = 0):
         """Load a dataset into a pandas DataFrame.

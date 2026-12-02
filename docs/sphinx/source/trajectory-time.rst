@@ -87,6 +87,45 @@ means. ``count_pairs`` counts contributing pairs of frames. Several pairs can
 share coordinates, a time origin or a trajectory parent. Independent sampling
 uncertainty requires additional information about correlations and replication.
 
+Reading an MSD standard error
+-----------------------------
+
+Use ``PilotsResults.load_msd_records`` for a named MSD table with explicit
+sampling support. For example, if the measure instance is named ``msd``
+and the CLI wrote to ``out``, run
+
+.. code-block:: python
+
+   from pathlib import Path
+   from pilotsio import PilotsResults
+
+   results = PilotsResults(Path("out"))
+   for row in results.load_msd_records("msd"):
+       print(row["time"], row["msd"], row["sem"], row["sem_status"])
+
+* ``disabled`` means ``block_size = 0``. The returned SEM is ``None``.
+* ``insufficient_blocks`` means fewer than two complete blocks contributed.
+  The returned SEM is ``None``.
+* ``block_estimate`` gives the sample standard deviation of the complete
+  block means divided by the square root of ``n_blocks``. An estimate of
+  zero is retained.
+
+At each lag the MSD averages all contributing pairs. Each complete block
+contains ``block_size`` pair contributions. A trailing incomplete block
+contributes to the MSD only. When time bins merge, the estimator pools
+completed blocks and excludes the partial blocks from each source bin.
+Adjacent blocks may cover overlapping time intervals. For example, ten
+equally spaced frames give four pairs separated by six sampling intervals.
+With two pairs per block there are two complete blocks, yet all four
+displacement intervals overlap. Interpreting the block estimate as a
+sampling error requires evidence of decorrelation.
+
+This method accepts schema 1.0 MSD archives with a recorded block size.
+Read the units, parent and protocol from the run index before combining
+observations. Raw tables and the generic table and DataFrame methods retain
+the numeric zero placeholder. New MSD descriptors record ``sem_method``,
+``sem_min_blocks`` and ``sem_unavailable_value`` under ``params``.
+
 Migration
 ---------
 

@@ -146,8 +146,25 @@ public:
       od.x_unit = "simulation_time";
     }
     od.columns = {"lag", "time", "msd", "count_pairs", "sem", "n_blocks", "mean_dtimestep"};
+    od.column_descriptions = {
+      "Frame separation for lag_axis=frame, integration step difference for lag_axis=timestep, "
+      "or mean elapsed time in the reported bin (equal to time) for lag_axis=timebin.",
+      "Mean elapsed time of contributing pairs in run.dt_unit, using dt per integration step.",
+      "Squared displacement summed over the selected components and averaged over selected particles "
+      "and contributing pairs, in run.reader_metadata.analysis_length_unit squared when known.",
+      "Number of contributing sample pairs. Pairs may share frames and do not count independent parents.",
+      "Standard error of the MSD estimated from complete block means, in "
+      "run.reader_metadata.analysis_length_unit squared when known. When block_size=0 or n_blocks<2, "
+      "SEM is unavailable and 0 is a numeric placeholder.",
+      "Number of complete blocks of block_size pairs. Blocks do not count independent parents.",
+      "Mean integration step difference across contributing pairs."
+    };
     if (opt_.corr.type == "exact") {
       od.columns.insert(od.columns.end(), {"min_dtimestep", "max_dtimestep"});
+      od.column_descriptions.insert(od.column_descriptions.end(), {
+        "Smallest integration step difference across contributing pairs.",
+        "Largest integration step difference across contributing pairs."
+      });
     }
     md.outputs.push_back(std::move(od));
 
@@ -165,6 +182,9 @@ public:
     md.params["remove_drift"] = opt_.remove_drift ? "1" : "0";
     md.params["drift_group"] = drift_sel_.name;
     md.params["block_size"] = std::to_string(opt_.corr.block_size);
+    md.params["sem_method"] = "block_means";
+    md.params["sem_min_blocks"] = "2";
+    md.params["sem_unavailable_value"] = "0";
     if (opt_.corr.type == "exact") {
       md.params["lag_stride"] = std::to_string(opt_.corr.lag_stride);
     }

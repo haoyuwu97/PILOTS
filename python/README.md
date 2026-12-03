@@ -581,3 +581,26 @@ The installed CLI reads a JSON object with the same arguments via
 `python -m pilotsio.stock_contrast COUNTS.json`. Bins must index the same
 coordinate at each observation, sites must carry consistent type labels and
 all channel weights must use the specified signal unit.
+
+### Directional transport bounds from nested time sampling
+
+`pilotsio.bin_transport.iter_cut_transfers` accepts a stream of registered,
+fixed-grid 1D integer histograms from one history. Each frame supplies
+`history_id`, integer `tick` and `counts`, a mapping from particle channel to
+its histogram. List positive, increasing interior cut indices and the exact
+ordered `retained_ticks`, including both endpoints. For cut k the observed
+stock counts all bins from k to the final bin. Its increases and decreases
+accumulate independently across nested frames, returning directional lower
+bounds and signed net change per retained interval, channel and cut. For
+example, stock 7 → 5 → 6 gives exit ≥2, entry ≥1 and net −1. Direct endpoint
+inspection gives exit ≥1 and entry ≥0.
+
+Use `python -m pilotsio.bin_transport plan.json frames.jsonl`. The plan takes
+`history_id`, `tick_unit`, `retained_ticks` and `cuts`. Each result line
+records its endpoint ticks, number of fine intervals, channel order and cuts.
+Inspect the exit status before accepting a full stream. Missing retained times,
+changed channels, shapes or population, and negative or fractional counts
+raise errors. Coordinates and disjoint particle definitions must remain
+registered across frames. Save boundary definitions, physical units and source
+metadata with the output. Counts alone leave sub-frame passages, opposing
+switches with the same net stock, and particle identities unresolved.

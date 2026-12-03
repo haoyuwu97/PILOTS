@@ -517,3 +517,34 @@ For the installed command-line entry point, use
 `python -m pilotsio.plane_crossings START.json END.json --half-width 0.1`.
 Each JSON object contains `ids`, `fractions`, `images`, `plane_fraction` and
 `plane_image`. Standard output contains the ordered IDs and their two counts.
+
+### Conditional state counts for irregular observations
+
+Use `pilotsio.state_history.iter_state_triples` to count three successive
+sampled states for particles observed by ID. Supply one trajectory and cohort
+per call, a strictly increasing integer time and its unit. Particle order
+may vary. A change in cohort or history raises an error. State labels and
+history IDs must be single printable ASCII tokens. The adapter streams the
+input with a three-frame window.
+
+```python
+from pilotsio.state_history import StateFrame, iter_state_triples
+
+records = [StateFrame("run1", t, [7], [s]) for t, s in
+           [(0, "bath"), (3, "film"), (17, "bath")]]
+observation, = iter_state_triples(records, tick_unit="ps")
+assert observation.gaps == (3, 14)
+assert observation.counts[0].count == 1
+```
+
+The denominator for the endpoint retention fraction in a particular
+previous/middle state pair is the sum across all following states for that
+pair. An empty denominator leaves retention undefined. Distinct gap durations
+and overlapping triples require separate interpretation. Even three equal
+state labels allow unobserved exits and returns between samples.
+
+For the CLI, write one JSON object per line with keys `history_id`, `tick`,
+`ids` and `states`. Run `python -m pilotsio.state_history FRAMES.jsonl
+--tick-unit ps`. Each output line gives one triple with its actual ticks, gaps,
+cohort size and sparse counts. The CLI may emit valid earlier triples before a
+later input error. Check its exit status before accepting a complete run.

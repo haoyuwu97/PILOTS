@@ -723,3 +723,32 @@ last-core interval.
 ```sh
 python -m pilotsio.buffered_passages stocks.csv --total 44 --unit ions --time-unit ps
 ```
+
+### Continuous registration of periodic cell averages
+
+A periodic material profile transferred onto a finite observation grid often
+has an unknown lateral origin and orientation. Call
+`pilotsio.periodic_registration.match_periodic_averages` to fit one shared
+translation to all species, depth rows or other measured features. The last
+axis contains increasing spatial cells. Different feature amplitudes may
+have different positive reference scales; an explicit mask selects measured
+cells. Both coordinate sets use one length unit. The implementation uses
+conservative cell-overlap predictions and solves the piecewise quadratic
+residual over a full period. It handles nonuniform source and target cells
+and includes reflections about the first source edge. Constant fields and
+symmetric textures can leave multiple origins or both senses admissible.
+
+```python
+from pilotsio.periodic_registration import match_periodic_averages
+
+forward, reflected = match_periodic_averages(
+    [0., 1.], [.25, .75], source_edges=[0., 1., 2.],
+    target_edges=[0., 1., 2.], max_rms=.03,
+)
+print(forward.best_phase, forward.min_rms, forward.feasible_intervals)
+```
+
+Install the `histograms` extra for NumPy. The command
+`python -m pilotsio.periodic_registration observations.json` reads the same
+named arguments as JSON and emits both fits. Use the physical noise and units
+of the measurement when choosing feature scales and a residual budget.

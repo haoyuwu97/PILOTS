@@ -604,3 +604,18 @@ raise errors. Coordinates and disjoint particle definitions must remain
 registered across frames. Save boundary definitions, physical units and source
 metadata with the output. Counts alone leave sub-frame passages, opposing
 switches with the same net stock, and particle identities unresolved.
+
+### Memory between two changes of regional stocks
+
+With the `histograms` extra, `python -m pilotsio.increment_memory path.json`
+measures an ordered count-change covariance matrix for one recorded history.
+Provide `ticks`, synchronous 1D integer `counts` keyed by channel, `history_id`,
+`tick_unit`, and integer `duration`, `gap`, `tolerance` in that unit. The Python
+functions `match_increment_windows` and `increment_covariance` also accept
+custom ordered observation windows. Gap zero shares the boundary sample;
+positive gaps require separated observations. Each eligible origin contributes
+once, while different origins may overlap. The output retains actual ticks,
+channel means, variances and earlier-to-later cross-covariance in counts squared.
+Run each admissible joint time history separately if assignments are ambiguous.
+Shared observation error can generate anticorrelation in neighboring changes.
+Conversion to physical flux requires separate area, time and event evidence.

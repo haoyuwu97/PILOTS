@@ -752,3 +752,29 @@ Install the `histograms` extra for NumPy. The command
 `python -m pilotsio.periodic_registration observations.json` reads the same
 named arguments as JSON and emits both fits. Use the physical noise and units
 of the measurement when choosing feature scales and a residual budget.
+
+### Depth redistribution of two conserved cell-average profiles
+
+`pilotsio.profile_displacement.couple_density_profiles` compares two
+nonnegative depth densities on increasing, possibly irregular, cell edges.
+The profiles describe the same species, area and absolute coordinate in the
+same units. For different time blocks retain parent and block keys outside
+this per-pair operation. The stock in each input is its density integrated
+over length. Each positive integrated stock must match within relative 1e-12.
+
+```python
+from pilotsio.profile_displacement import couple_density_profiles
+
+plan = couple_density_profiles([2, 0], [0, 2],
+                               source_edges=[0, 1, 2], target_edges=[0, 1, 2])
+midpoint = plan.cell_averages(0.5, [0, 0.5, 1.5, 2])
+```
+
+`wasserstein_1`, `wasserstein_2` and `signed_mean` are respectively the mean
+absolute, root-mean-square and signed mean monotone displacement per unit
+stock, all in coordinate units. The first two assume uniform density within
+each input cell. With only the cell totals known, `cell_only_lower_bound_1`
+gives the infimum W1 over possible within-cell locations. The mass-rank
+segments also define a displacement interpolation or an exact conservative
+projection at either endpoint. These distributional comparisons do not identify
+individual particle paths or a trajectory-derived transport coefficient.

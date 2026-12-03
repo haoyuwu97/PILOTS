@@ -548,3 +548,36 @@ For the CLI, write one JSON object per line with keys `history_id`, `tick`,
 --tick-unit ps`. Each output line gives one triple with its actual ticks, gaps,
 cohort size and sparse counts. The CLI may emit valid earlier triples before a
 later input error. Check its exit status before accepting a complete run.
+
+### Paired mass or number changes in overlapping bin regions
+
+`pilotsio.stock_contrast.summarize_stock_changes` accepts native histograms,
+one integer site-count array with axes (frame, bin) per disjoint species type.
+Specify a single history, strictly increasing time ticks with units, paired
+origin/endpoint frame indices, half-open bin ranges and a calibrated or assumed
+signal weight per site. The union of selected native bins handles overlapping
+regions. Pre-summed, overlapping region totals alone do not identify that union.
+Use `pilotsio.sampling.match_lagged_frames` to select pairs by physical time,
+or pass explicit pairs from a within-history observation protocol.
+
+The result retains exact signed count changes, actual tick pairs, coefficients
+and the number of distinct observed endpoints. The reported count covariance
+and signal variance use equal pair weights and a population denominator.
+Overlapping pairs and intervals remain correlated. These finite-window
+moments describe the observed spread, and require separate sampling
+information for an interval on a mean or a future trajectory.
+
+```python
+from pilotsio.stock_contrast import summarize_stock_changes
+
+out = summarize_stock_changes(
+    [0, 2, 5], {"A": [[1, 0], [0, 0], [1, 0]]},
+    regions=[(0, 2), (0, 1)], pairs=[(0, 1), (1, 2)],
+    weights={"A": 18.}, history_id="liquid1", tick_unit="ps", signal_unit="Da")
+assert out["signal_changes"] == [-18., 18.]
+```
+
+The installed CLI reads a JSON object with the same arguments via
+`python -m pilotsio.stock_contrast COUNTS.json`. Bins must index the same
+coordinate at each observation, sites must carry consistent type labels and
+all channel weights must use the specified signal unit.

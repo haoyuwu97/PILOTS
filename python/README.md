@@ -437,3 +437,24 @@ Run `python -I tests/installed_series.py` for a manufactured ZIP example.
 The [periodic face histogram guide](PERIODIC_FACES.md) covers separate inventories on opposite sides of a selected plane and conversion to device cell concentrations.
 
 The [periodic transfer guide](PERIODIC_TRANSFER.md) describes remapping multidimensional densities along a periodic axis, including lateral phase shifts and mismatched cell edges.
+
+### Two-time exchange bounds from integer inventories
+
+`pilotsio.exchange.endpoint_exchange_bounds(before, after, population)`
+uses counts from two observations of the same closed particle cohort.
+The region may follow a material reference frame if its membership rule
+is defined at both observations. For instance, 4 of 10 particles inside
+at both observations allow 0 through 4 entries, with equally many exits.
+The number of particles changing membership can be 0, 2, 4, 6 or 8.
+Each admissible pair can be realized by assigning particle identities
+to the two endpoint partitions. The intermediate trajectory, crossing
+locations, repeated crossings and transit times require additional data.
+
+Arrays of integer counts allow joint frame-pair and species axes.
+Use a scalar closed-population size, or provide a same-shaped population
+for multiple cohorts. `net_in` is the inward signed change in particles.
+`entries_min/max` and `exits_min/max` bound distinct particles outside
+then inside or inside then outside, respectively. Choose an entry count
+and subtract `net_in` to obtain its compatible exit count. A positive
+difference can also arise when the membership surface itself moves.
+Install the existing `histograms` dependency extra for NumPy support.

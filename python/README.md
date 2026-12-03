@@ -458,3 +458,27 @@ then inside or inside then outside, respectively. Choose an entry count
 and subtract `net_in` to obtain its compatible exit count. A positive
 difference can also arise when the membership surface itself moves.
 Install the existing `histograms` dependency extra for NumPy support.
+
+### Time-lagged frame pairs on an irregular observation grid
+
+`pilotsio.sampling.match_lagged_frames` selects the closest later observation
+to a specified elapsed time at each origin. Use integer clock ticks, a
+positive target lag, and an explicit absolute tolerance in the same unit.
+For example, times in integer femtoseconds can be matched to 1 ps with a
+50 fs tolerance. The history ID should identify the continuous trajectory,
+including its parent, replica, protocol and any analysis partition that must
+remain separate. Times must be strictly increasing within each history.
+
+```python
+from pilotsio.sampling import match_lagged_frames
+
+pairs = match_lagged_frames([0, 950, 1040, 2010], ["run/A"] * 4,
+                            lag=1000, tolerance=50)
+assert pairs == [(0, 2, 1040), (2, 3, 970)]
+```
+
+Each result contains the original origin and endpoint indices and the actual
+elapsed ticks. The tolerance is inclusive, and ties select the earlier of the
+two admissible endpoints. Histories may be interleaved. Report unmatched
+origins, actual lags and shared endpoints when assessing support. Overlapping
+pairs from one trajectory remain correlated.

@@ -1,17 +1,70 @@
-"""Select and identify a fixed number of observed frames in a parent window."""
+"""Select observed frames by budget or match a physical time lag within histories."""
 
 import argparse
+from bisect import bisect_left
 from hashlib import sha256
 import json
 from numbers import Integral
 from pathlib import Path
 import re
+from typing import NamedTuple
 
 
 def _integer(value, name):
     if isinstance(value, bool) or not isinstance(value, Integral):
         raise ValueError(f"{name} must be an integer")
     return int(value)
+
+
+class LagPair(NamedTuple):
+    """Original row indices of two observations and their actual integer time lag."""
+    origin: int
+    endpoint: int
+    elapsed: int
+
+
+def match_lagged_frames(ticks, history_ids, *, lag, tolerance):
+    """Return one nearest future observation per eligible origin within its history.
+
+    All times, lag and inclusive tolerance use the same caller-defined integer
+    time unit. Histories may be interleaved, and each must increase strictly.
+    Equal-distance ties use the earlier observation. The returned list follows
+    the original order of origins. Endpoints may be shared by multiple origins.
+    An origin without a match contributes no pair.
+    """
+    lag = _integer(lag, "lag")
+    tolerance = _integer(tolerance, "tolerance")
+    if lag <= 0 or tolerance < 0:
+        raise ValueError("lag must be positive and tolerance nonnegative")
+    if len(ticks) != len(history_ids):
+        raise ValueError("ticks and history_ids must have the same length")
+
+    groups = {}
+    for index, (tick, history) in enumerate(zip(ticks, history_ids)):
+        tick = _integer(tick, "time tick")
+        if not isinstance(history, str) or not history or history != history.strip():
+            raise ValueError("each history ID must be a nonempty trimmed string")
+        times, indices = groups.setdefault(history, ([], []))
+        if times and tick <= times[-1]:
+            raise ValueError(f"times must increase within history {history!r} at index {index}")
+        times.append(tick)
+        indices.append(index)
+
+    pairs = []
+    for times, indices in groups.values():
+        for i, tick in enumerate(times[:-1]):
+            target = tick + lag
+            right = bisect_left(times, target, lo=i + 1)
+            if right == len(times):
+                nearest = right - 1
+            elif right > i + 1 and target - times[right - 1] <= times[right] - target:
+                nearest = right - 1
+            else:
+                nearest = right
+            if abs(times[nearest] - target) <= tolerance:
+                pairs.append(LagPair(indices[i], indices[nearest], times[nearest] - tick))
+    pairs.sort()
+    return pairs
 
 
 def _nearest_even(numerator, denominator):

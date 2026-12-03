@@ -1,0 +1,94 @@
+"""Select and identify a fixed number of observed frames in a parent window."""
+
+import argparse
+from hashlib import sha256
+import json
+from numbers import Integral
+from pathlib import Path
+import re
+
+
+def _integer(value, name):
+    if isinstance(value, bool) or not isinstance(value, Integral):
+        raise ValueError(f"{name} must be an integer")
+    return int(value)
+
+
+def _nearest_even(numerator, denominator):
+    """Round an integer ratio to its nearest integer, using even at ties."""
+    lower, remainder = divmod(numerator, denominator)
+    twice = 2 * remainder
+    if twice > denominator or (twice == denominator and lower % 2):
+        return lower + 1
+    return lower
+
+
+def select_frames(steps, *, start, stop, budget, strategy, parent_id, source_sha256):
+    """Return the ordered global indices, timestep IDs and SHA-256 of a selection.
+
+    The zero-based parent window [start, stop) is contiguous in observation
+    index. 'recent' takes its last budget frames. 'spaced' spans both endpoints
+    at even index intervals with nearest-even rounding. Both take the last
+    frame when budget is one. The input sequence may have unequal time gaps.
+    """
+    if not isinstance(parent_id, str) or not parent_id or parent_id.strip() != parent_id:
+        raise ValueError("parent_id must be a nonempty trimmed string")
+    if not isinstance(source_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", source_sha256):
+        raise ValueError("source_sha256 must be a lowercase SHA-256 digest")
+    start = _integer(start, "start")
+    stop = _integer(stop, "stop")
+    budget = _integer(budget, "budget")
+    if not 0 <= start < stop <= len(steps):
+        raise ValueError("window requires 0 <= start < stop <= number of source frames")
+    if not 1 <= budget <= stop - start:
+        raise ValueError("budget must be within the available window")
+    if strategy not in ("recent", "spaced"):
+        raise ValueError("strategy must be 'recent' or 'spaced'")
+
+    if strategy == "recent" or budget == 1:
+        indices = list(range(stop - budget, stop))
+    else:
+        span = stop - start - 1
+        indices = [start + _nearest_even(j * span, budget - 1) for j in range(budget)]
+
+    # Check the time ordering of the whole window, including unsampled frames.
+    ids = []
+    previous = None
+    for i in range(start, stop):
+        step = _integer(steps[i], "step")
+        if previous is not None and step <= previous:
+            raise ValueError(f"timestep IDs must increase strictly inside the window at index {i}")
+        if len(ids) < budget and i == indices[len(ids)]:
+            ids.append(step)
+        previous = step
+
+    identity = dict(parent_id=parent_id, source_sha256=source_sha256,
+                    frame_indices=indices, step_ids=ids)
+    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"),
+                           ensure_ascii=False).encode("utf-8")
+    return dict(identity, schema="pilotsio.frame_selection.v1",
+                window_start=start, window_stop=stop, budget=budget,
+                strategy=strategy, selection_sha256=sha256(canonical).hexdigest())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("steps", type=Path, help="JSON array of observed integer timestep IDs")
+    parser.add_argument("--start", type=int, required=True)
+    parser.add_argument("--stop", type=int, required=True, help="exclusive upper frame index")
+    parser.add_argument("--budget", type=int, required=True)
+    parser.add_argument("--strategy", choices=("recent", "spaced"), required=True)
+    parser.add_argument("--parent-id", required=True)
+    parser.add_argument("--source-sha256", required=True)
+    args = vars(parser.parse_args())
+    try:
+        steps = json.loads(args.pop("steps").read_text(encoding="utf-8"))
+        if not isinstance(steps, list):
+            raise ValueError("steps must contain a JSON array")
+        print(json.dumps(select_frames(steps, **args), ensure_ascii=False))
+    except (OSError, ValueError) as err:
+        parser.error(str(err))
+
+
+if __name__ == "__main__":
+    main()

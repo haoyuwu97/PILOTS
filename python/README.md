@@ -636,3 +636,26 @@ two interfaces of a periodic slab. A wider temporal gap ends each track if
 never reached a core. Earlier residence age and within-bracket recrossings
 are unresolved. All widths are fractions of a period, with core k occupying
 the half-open interval [k+w,k+1−w).
+
+### Physical-lag context of a joint categorical state
+
+`pilotsio.lagged_context.iter_lagged_contexts` takes one chronological history
+of `(history_id, integer_tick, state_mapping)` records. Integer and string
+channels are tracked jointly. It retains each central observation, its nearest
+strictly past and future observations at specified physical lags, and unmatched
+endpoints. An inclusive integer tolerance and the earlier-tick tie rule
+fully specify the matches. The optional maximum gap partitions a trajectory
+into disconnected observation segments. A second history must be processed
+separately. Matching requires memory proportional to the time horizon.
+Overlapping triples do not supply independent trajectory replicates.
+
+The command below accepts newline-delimited JSON records with fields
+`history_id`, `tick`, and `state`. Omitting `--summary` exports the individual
+matching ticks. The summary reports a sparse table with the two conditioning
+denominators on exactly the same set of complete triples; missing endpoints
+are counted separately. The probabilities describe sampled states. Events
+between observations and causes of temporal dependence require other evidence.
+
+```sh
+python -m pilotsio.lagged_context records.jsonl --tick-unit ps --past-lag 10 --future-lag 10 --tolerance 1 --max-gap 5 --summary
+```

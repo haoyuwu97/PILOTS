@@ -435,3 +435,5 @@ for each block. Use it with compact block series.
 Run `python -I tests/installed_series.py` for a manufactured ZIP example.
 
 The [periodic face histogram guide](PERIODIC_FACES.md) covers separate inventories on opposite sides of a selected plane and conversion to device cell concentrations.
+
+The [periodic transfer guide](PERIODIC_TRANSFER.md) describes remapping multidimensional densities along a periodic axis, including lateral phase shifts and mismatched cell edges.

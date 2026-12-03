@@ -482,3 +482,38 @@ elapsed ticks. The tolerance is inclusive, and ties select the earlier of the
 two admissible endpoints. Histories may be interleaved. Report unmatched
 origins, actual lags and shared endpoints when assessing support. Overlapping
 pairs from one trajectory remain correlated.
+
+### Signed net crossings and complete passage across a finite-width interface
+
+`pilotsio.plane_crossings.periodic_plane_crossings` uses identified particles
+with wrapped fractional coordinates and explicit integer image flags. A
+`PlaneFrame` also carries the wrapped phase and integer image of the reference
+plane. Use one consistently oriented periodic lattice axis in both observations.
+For orthogonal simulation boxes, the wrapped fractional coordinate is measured
+from the current lower box edge. A moving plane needs an independently
+determined continuous lift, including its passage across cell boundaries.
+The result follows the first frame's ID order even if the second frame is
+reordered. Unknown images, changing ID sets and duplicate IDs are errors.
+
+```python
+from pilotsio.plane_crossings import PlaneFrame, periodic_plane_crossings
+
+start = PlaneFrame([10, 20], [.25, .49], [0, 0], .50, 0)
+end = PlaneFrame([20, 10], [.51, .75], [0, 0], .50, 0)
+result = periodic_plane_crossings(start, end, half_width=.10)
+assert result.net.tolist() == [1, 1]
+assert result.full_band.tolist() == [1, 0]
+```
+
+For relative unwrapped endpoints, the signed net count equals the difference
+of their integer cell indices. Each counted complete traverse additionally
+has observed endpoints on opposite outer sides of the band. The half-width
+uses units of one period and must be less than one half. The lower endpoint
+is open and the upper endpoint closed in both directions. A moving boundary
+can sweep stationary particles. Subframe returns, dwell times and intrinsic
+permeabilities require other data. The function uses the NumPy extra.
+
+For the installed command-line entry point, use
+`python -m pilotsio.plane_crossings START.json END.json --half-width 0.1`.
+Each JSON object contains `ids`, `fractions`, `images`, `plane_fraction` and
+`plane_image`. Standard output contains the ordered IDs and their two counts.

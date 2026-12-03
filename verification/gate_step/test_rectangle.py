@@ -25,6 +25,23 @@ class RectangularDevice(unittest.TestCase):
         self.assertAlmostEqual(obs['ID'],fields['jex'][:,-1].sum()*d.dz*1e-3)
         self.assertLess(obs['gauss_pCm'],1e-7)
 
+    def test_length_sets_flux_area_and_cell_width(self):
+        for length in (30., 120.):
+            d=BiasDevice(12,2.5,-30,nz=8,length_nm=length)
+            self.assertEqual(d.dx, length/12)
+            rng=np.random.default_rng(7146)
+            y=np.r_[rng.uniform(2.,25.,2*d.N), rng.uniform(5.,25.,d.H),0.,0.]
+            q=d.read(y,60)
+            obs=d.read(y,60,q)
+            fields=d.fields(y,60)
+            for sp in ('Na','Cl'):
+                self.assertAlmostEqual(obs['J_'+sp],-fields[sp+'_Jz'][d.n_film].mean())
+            self.assertAlmostEqual(obs['ID'], fields['jex'][:,-1].sum()*d.dz*1e-3)
+            steady,_,_,_=solve(12,2.5,-30,60,nz=8,length_nm=length)
+            self.assertEqual(steady.length_nm,length)
+        for bad in (0.,-1.,np.inf,np.nan,True,[60.]):
+            with self.assertRaises(ValueError):Device(12,2.5,length_nm=bad)
+
     def test_stationary_state_is_invariant(self):
         n,nz=18,10
         charge=np.broadcast_to(3*np.cos(np.arange(n)*2*np.pi/n),(nz,n))

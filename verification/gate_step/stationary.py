@@ -11,8 +11,8 @@ from device import AV, F, VT, Device, p0, stock
 class BiasDevice(Device):
     """Apply the drain bias consistently to electrostatics and the hole reservoir."""
 
-    def __init__(self, n, w, drain_mV, n_film=None, *, fixed_charge_mol_m3=None, nz=None):
-        super().__init__(n, w, n_film, nz=nz)
+    def __init__(self, n, w, drain_mV, n_film=None, *, fixed_charge_mol_m3=None, nz=None, length_nm=60.):
+        super().__init__(n, w, n_film, nz=nz, length_nm=length_nm)
         self.fixed_charge_mol_m3 = None
         if fixed_charge_mol_m3 is not None:
             charge = np.asarray(fixed_charge_mol_m3)
@@ -44,7 +44,7 @@ class BiasDevice(Device):
         return values
 
 
-def solve(n, w, drain, gate, stock_multiplier=1., n_film=None, *, species_mean_mol_m3=None, fixed_charge_mol_m3=None, nz=None):
+def solve(n, w, drain, gate, stock_multiplier=1., n_film=None, *, species_mean_mol_m3=None, fixed_charge_mol_m3=None, nz=None, length_nm=60.):
     """Solve for one grid, common film offset (kBT), and drain/gate potentials (mV).
 
     Set the two independently conserved device-wide molar means (Na, Cl)
@@ -52,6 +52,7 @@ def solve(n, w, drain, gate, stock_multiplier=1., n_film=None, *, species_mean_m
     The default uses one legacy stock multiplier for both species.
     fixed_charge_mol_m3 adds a signed, immobile (z, x) source in mol of
     elementary charges/m³, on top of the standard −p0 film background.
+    length_nm is the source-to-drain distance, in nm (default 60).
     n is the number of x cells. nz gives the depth row count (default n).
     n_film chooses the number of film rows within the depth mesh.
     Returns the configured device, stationary state, observables and fields.
@@ -73,7 +74,7 @@ def solve(n, w, drain, gate, stock_multiplier=1., n_film=None, *, species_mean_m
     occupied = mean_stock > 0
     normalizer = np.where(occupied, mean_stock, 1.)
 
-    device = BiasDevice(n, w, drain, n_film, fixed_charge_mol_m3=fixed_charge_mol_m3, nz=nz)
+    device = BiasDevice(n, w, drain, n_film, fixed_charge_mol_m3=fixed_charge_mol_m3, nz=nz, length_nm=length_nm)
     device.setgate(gate)
     cells, film = device.N, device.H
     hole_faces = slice(2 * device.i, None)

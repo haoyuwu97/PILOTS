@@ -15,10 +15,11 @@ stock=p0*(1+np.exp(-2.5))/2
 class Device:
     """Gate voltage in mV. Positive contact flux is outward from the film.
 
-    The 60 nm by 24 nm domain uses n x cells and nz depth cells. The bottom
+    The domain has configurable length (default 60 nm), 24 nm depth, n
+    lateral cells and nz depth cells. The bottom
     n_film rows contain mobile holes and a negative fixed background.
     """
-    def __init__(self,n,W,n_film=None,*,nz=None):
+    def __init__(self,n,W,n_film=None,*,nz=None,length_nm=60.):
         n = index(n)
         if n<4 or n%2 or not np.isfinite(W): raise ValueError("invalid grid or offset")
         nz = n if nz is None else index(nz)
@@ -36,7 +37,11 @@ class Device:
         self.hole_contacts = nc = 2*n_film
         self.n,self.W=n,W
         self.nx,self.nz=n,nz
-        self.dx=dx=60/n
+        length = np.asarray(length_nm)
+        if length.ndim != 0 or length.dtype.kind not in "iuf" or not np.isfinite(length) or length <= 0:
+            raise ValueError("Device length must be a positive finite length in nm")
+        self.length_nm = float(length)
+        self.dx=dx=self.length_nm/n
         self.dz=dz=24/nz
         self.vol=dx*dz
         self.N=N=n*nz
@@ -124,7 +129,7 @@ class Device:
         cur=self.net@f*1000
         acc=np.r_[y[-2:],0]-q+q0
         start=self.nz*(n-1)+n*(self.n_film-1)
-        j=[-f[k:k+n].sum()/60 for k in (start,start+self.i)]
+        j=[-f[k:k+n].sum()/self.length_nm for k in (start,start+self.i)]
         a=y[:N];b=y[N:2*N];c=y[2*N:-2]
         total=a.sum()-b.sum()+(c-p0).sum()
         unit=AV*self.vol*1e-27

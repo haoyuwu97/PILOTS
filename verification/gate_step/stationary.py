@@ -11,12 +11,12 @@ from device import AV, F, VT, Device, p0, stock
 class BiasDevice(Device):
     """Apply the drain bias consistently to electrostatics and the hole reservoir."""
 
-    def __init__(self, n, w, drain_mV, n_film=None, *, fixed_charge_mol_m3=None):
-        super().__init__(n, w, n_film)
+    def __init__(self, n, w, drain_mV, n_film=None, *, fixed_charge_mol_m3=None, nz=None):
+        super().__init__(n, w, n_film, nz=nz)
         self.fixed_charge_mol_m3 = None
         if fixed_charge_mol_m3 is not None:
             charge = np.asarray(fixed_charge_mol_m3)
-            if charge.shape != (n, n) or charge.dtype.kind not in "fiu" or not np.isfinite(charge).all():
+            if charge.shape != (self.nz, self.nx) or charge.dtype.kind not in "fiu" or not np.isfinite(charge).all():
                 raise ValueError("Fixed excess charge must be a finite (z, x) matrix in mol of elementary charges/m³.")
             self.fixed_charge_mol_m3 = charge.astype(float, copy=True)
             self.fixed_charge_mol_m3.flags.writeable = False
@@ -44,7 +44,7 @@ class BiasDevice(Device):
         return values
 
 
-def solve(n, w, drain, gate, stock_multiplier=1., n_film=None, *, species_mean_mol_m3=None, fixed_charge_mol_m3=None):
+def solve(n, w, drain, gate, stock_multiplier=1., n_film=None, *, species_mean_mol_m3=None, fixed_charge_mol_m3=None, nz=None):
     """Solve for one grid, common film offset (kBT), and drain/gate potentials (mV).
 
     Set the two independently conserved device-wide molar means (Na, Cl)
@@ -52,7 +52,8 @@ def solve(n, w, drain, gate, stock_multiplier=1., n_film=None, *, species_mean_m
     The default uses one legacy stock multiplier for both species.
     fixed_charge_mol_m3 adds a signed, immobile (z, x) source in mol of
     elementary charges/m³, on top of the standard −p0 film background.
-    n_film chooses the number of film rows within the n-row device mesh.
+    n is the number of x cells. nz gives the depth row count (default n).
+    n_film chooses the number of film rows within the depth mesh.
     Returns the configured device, stationary state, observables and fields.
     The state sets the two cumulative charge counters to zero.
     """
@@ -72,7 +73,7 @@ def solve(n, w, drain, gate, stock_multiplier=1., n_film=None, *, species_mean_m
     occupied = mean_stock > 0
     normalizer = np.where(occupied, mean_stock, 1.)
 
-    device = BiasDevice(n, w, drain, n_film, fixed_charge_mol_m3=fixed_charge_mol_m3)
+    device = BiasDevice(n, w, drain, n_film, fixed_charge_mol_m3=fixed_charge_mol_m3, nz=nz)
     device.setgate(gate)
     cells, film = device.N, device.H
     hole_faces = slice(2 * device.i, None)
@@ -168,7 +169,7 @@ def solve(n, w, drain, gate, stock_multiplier=1., n_film=None, *, species_mean_m
     charge = device.read(y, gate)
     drain_face_current = fields["jex"][:, -1].sum() * device.dz * 1.e-3
     obs = dict(
-        n=n, W_kBT=w, vg_mV=gate, vd_mV=drain, iterations=iteration,
+        n=n, nz=device.nz, W_kBT=w, vg_mV=gate, vd_mV=drain, iterations=iteration,
         max_residual=max(abs(residual)), max_species_rate_mol_m3_ns=max(abs(rate[:-2])),
         poisson_V_consistency=VT * max(abs(state[:cells] - recovered_phi)),
         max_ionic_flux_mol_m2_s=max(abs(ionic_flux)),

@@ -15,29 +15,35 @@ stock=p0*(1+np.exp(-2.5))/2
 class Device:
     """Gate voltage in mV. Positive contact flux is outward from the film.
 
-    The 60 nm by 24 nm domain uses n rows and n columns. The bottom
+    The 60 nm by 24 nm domain uses n x cells and nz depth cells. The bottom
     n_film rows contain mobile holes and a negative fixed background.
     """
-    def __init__(self,n,W,n_film=None):
+    def __init__(self,n,W,n_film=None,*,nz=None):
         n = index(n)
         if n<4 or n%2 or not np.isfinite(W): raise ValueError("invalid grid or offset")
+        nz = n if nz is None else index(nz)
+        if nz < 2:
+            raise ValueError("nz must leave a row in both domains")
         if n_film is None:
-            n_film = n // 2
+            if nz % 2:
+                raise ValueError("Specify n_film for an odd depth cell count")
+            n_film = nz // 2
         if isinstance(n_film, (bool, np.bool_)):
             raise ValueError("n_film must count film rows")
         self.n_film = n_film = index(n_film)
-        if not 0 < n_film < n:
+        if not 0 < n_film < nz:
             raise ValueError("n_film must leave at least one cell in both domains")
         self.hole_contacts = nc = 2*n_film
         self.n,self.W=n,W
+        self.nx,self.nz=n,nz
         self.dx=dx=60/n
-        self.dz=dz=24/n
+        self.dz=dz=24/nz
         self.vol=dx*dz
-        self.N=N=n*n
+        self.N=N=n*nz
         self.H=H=n*n_film
         self.k=k=2*N+H
         self.L=k+2
-        grid=np.arange(N).reshape(n,n)
+        grid=np.arange(N).reshape(nz,n)
         def pairs(g):
             return (np.r_[g[:,:-1].ravel(),g[:-1,:].ravel()],
                     np.r_[g[:,1:].ravel(),g[1:,:].ravel()],
@@ -117,7 +123,7 @@ class Device:
         if q0 is None:return q
         cur=self.net@f*1000
         acc=np.r_[y[-2:],0]-q+q0
-        start=n*(n-1)+n*(self.n_film-1)
+        start=self.nz*(n-1)+n*(self.n_film-1)
         j=[-f[k:k+n].sum()/60 for k in (start,start+self.i)]
         a=y[:N];b=y[N:2*N];c=y[2*N:-2]
         total=a.sum()-b.sum()+(c-p0).sum()
@@ -130,11 +136,11 @@ class Device:
         self.setgate(gate)
         n,N=self.n,self.N
         phi,flux=self.flux(y)
-        out=dict(phi=VT*phi.reshape(n,n),Na=y[:N].reshape(n,n),Cl=y[N:2*N].reshape(n,n),
+        out=dict(phi=VT*phi.reshape(self.nz,n),Na=y[:N].reshape(self.nz,n),Cl=y[N:2*N].reshape(self.nz,n),
                  p=y[2*N:-2].reshape(self.n_film,n))
         out['hole_ec_potential']=out['phi'][:self.n_film]+VT*np.log(out['p']/p0)
         for j,name in enumerate(['Na_J','Cl_J','je']):
-            nz=n if j<2 else self.n_film
+            nz=self.nz if j<2 else self.n_film
             r=flux[j*self.i:]*(F if j==2 else 1)
             nxfaces=(n-1)*nz
             a=np.zeros((nz,n+1));b=np.zeros((nz+1,n))

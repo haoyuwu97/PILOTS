@@ -1,0 +1,5 @@
+# Independent lateral and depth resolutions
+
+`Device(n, W, nz=...)`, `BiasDevice(n, W, drain_mV, nz=...)` and `solve(n, W, drain, gate, nz=...)` support separate lateral and depth cell counts on the 60 nm × 24 nm domain. The original first grid argument `n` gives the number of lateral columns. Omit `nz` to recover the square layout. `n_film` gives the number of film rows, defaulting to half of an even `nz`. For odd `nz`, supply `n_film` explicitly. An even lateral count of at least four retains the established midpoint readout convention. The returned device exposes `nx`, `nz` and `n_film`. `n` remains an alias for `nx`.
+
+The optional immobile charge array has shape `(nz, nx)` in mol of elementary charges per m³. The cell-centered Na, Cl and potential have this shape. Holes occupy the bottom `n_film` rows. Horizontal flux arrays use `nx+1` face columns. Vertical flux arrays use `nz+1` or `n_film+1` rows. Drain conduction is the signed outward hole current density integrated along the right film contact in A/m. Interface molar flux is positive into the film. These conventions also apply to rectangular meshes.

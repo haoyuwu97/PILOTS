@@ -29,7 +29,7 @@ def _edges(values, name):
     return data
 
 
-def _project(counts, source, target):
+def _project(counts, source, target, reducer):
     # In translated coordinates, target covers at most half of two tiled boxes.
     # Integrate local overlaps directly; subtracting large cumulative counts
     # can erase a lightly occupied region following a densely occupied one.
@@ -40,7 +40,7 @@ def _project(counts, source, target):
     fraction = np.diff(edges) / np.diff(source)[source_cell]
     contributions = counts[..., source_cell % counts.shape[-1]] * fraction
     offsets = np.r_[0, 1 + np.flatnonzero(np.diff(target_cell))]
-    return np.add.reduceat(contributions, offsets, axis=-1)
+    return reducer(contributions, offsets, axis=-1)
 
 
 def split_periodic_counts(counts, *, cell_edges, center, radial_edges):
@@ -52,22 +52,36 @@ def split_periodic_counts(counts, *, cell_edges, center, radial_edges):
     span zero to half that period. The center can be outside the original box.
     No symmetry or electroneutrality is imposed. All-zero species are valid.
     """
-    edges = _edges(cell_edges, "cell_edges")
-    radial = _edges(radial_edges, "radial_edges")
     counts = _real(counts, "counts")
+    if np.any(counts < 0):
+        raise ValueError("counts must be nonnegative")
+    return FaceCounts(*_split_integrals(counts, cell_edges, center, radial_edges))
+
+
+def _radial_grid(radial_edges, length):
+    radial = _edges(radial_edges, "radial_edges")
+    if (not np.isfinite(length) or length <= 0 or radial[0] != 0 or
+            not np.isclose(radial[-1], length/2, atol=0, rtol=8*np.finfo(float).eps)):
+        raise ValueError("radial_edges must run from zero to half the period")
+    radial = radial.copy()
+    radial[-1] = length/2
+    if not np.all(np.diff(radial) > 0):
+        raise ValueError("radial grid loses distinct edges at the half-period")
+    return radial
+
+
+def _split_integrals(values, cell_edges, center, radial_edges, reducer=np.add.reduceat):
+    edges = _edges(cell_edges, "cell_edges")
     center = _real(center, "center")
-    if counts.ndim < 1 or counts.shape[-1] != len(edges)-1 or np.any(counts < 0):
-        raise ValueError("supply nonnegative integrated counts for each source cell")
+    if values.ndim < 1 or values.shape[-1] != len(edges)-1:
+        raise ValueError("supply one integrated value for each source cell")
     if center.ndim != 0:
         raise ValueError("center must be scalar")
     local = edges - edges[0]
     length = local[-1]
     if not np.isfinite(length) or not np.all(np.diff(local) > 0):
         raise ValueError("source cells are not resolvable in relative coordinates")
-    if radial[0] != 0 or not np.isclose(radial[-1], length/2, atol=0, rtol=8*np.finfo(float).eps):
-        raise ValueError("radial_edges must run from zero to half the period")
-    radial = radial.copy()
-    radial[-1] = length/2
+    radial = _radial_grid(radial_edges, length)
     offset = (center - edges[0]) % length
     tiled = np.r_[local, length + local[1:]]
     # Keep each half inside [0, 2*period] while traversing in increasing z.
@@ -76,11 +90,11 @@ def split_periodic_counts(counts, *, cell_edges, center, radial_edges):
     for grid in (tiled, negative, positive):
         if not np.isfinite(grid).all() or not np.all(np.diff(grid) > 0):
             raise ValueError("coordinate transformation loses distinct cell edges")
-    a = _project(counts, tiled, negative)[..., ::-1]
-    b = _project(counts, tiled, positive)
+    a = _project(values, tiled, negative, reducer)[..., ::-1]
+    b = _project(values, tiled, positive, reducer)
     if not (np.isfinite(a).all() and np.isfinite(b).all()):
-        raise ValueError("projected counts exceed float64 range")
-    return FaceCounts(a, b)
+        raise ValueError("projected integrals exceed float64 range")
+    return a, b
 
 
 def counts_to_mol_m3(counts, *, area_nm2, device_edges_nm):

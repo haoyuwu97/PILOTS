@@ -659,3 +659,34 @@ between observations and causes of temporal dependence require other evidence.
 ```sh
 python -m pilotsio.lagged_context records.jsonl --tick-unit ps --past-lag 10 --future-lag 10 --tolerance 1 --max-gap 5 --summary
 ```
+
+### Finite depth-cell inventories and first moments
+
+`pilotsio.profile_moments.project_profile` works on nonnegative concentrations
+in mol/m³ on any finite increasing depth grid in nm. Each region is bounded
+by existing cell edges. All leading axes (species, sample or profile) are
+processed independently. `retain="inventory"` gives the constant density
+consistent with the integrated regional amount. `retain="inventory_centroid"`
+also preserves the first depth moment. It selects cell integrals proportional
+to cell width times exp(tilt × cell center), with the tilt fitted in each
+region. The entropy reference therefore assigns uniform concentration to
+physical volume even on unequal cells. This is a representation choice,
+not a measured equilibrium profile. Inputs use the piecewise-constant
+within-cell convention. A measured subcell centroid can lie outside the
+center support of a coarse grid. `reconstruct_region` explicitly rejects
+that request and accepts a missing centroid for uniform reconstruction:
+`reconstruct_region(amount_nmol_m2, centroid_nm, edges_nm=[0, 1, 2, 5])`.
+
+`python -m pilotsio.profile_moments input.json --retain inventory_centroid`
+reads a UTF-8 JSON document such as the example below. The output includes
+regional observations, source digest, model and history identity, and
+the reconstructed concentration in each original cell. Add
+`--expected-sha256 DIGEST` to require a specific input. Install the
+`histograms` optional dependency for NumPy.
+
+```json
+{"schema":"pilotsio.cell_profile.v1","parent_id":"h1","model_id":"liquid-v1",
+ "protocol_id":"sample","depth_unit":"nm","concentration_unit":"mol/m3",
+ "edges_nm":[0,1,2,2.5,5],"region_edges_nm":[0,2,5],
+ "concentration_mol_m3":{"cation":[1,2,4,3],"anion":[2,1,3,3]}}
+```

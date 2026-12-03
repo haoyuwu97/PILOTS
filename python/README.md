@@ -778,3 +778,28 @@ gives the infimum W1 over possible within-cell locations. The mass-rank
 segments also define a displacement interpolation or an exact conservative
 projection at either endpoint. These distributional comparisons do not identify
 individual particle paths or a trajectory-derived transport coefficient.
+
+### Reconstruct named species from measured stocks and sampled depth priors
+
+`pilotsio.regional_constraints.reconstruct_species` accepts one nonnegative
+reference concentration per species and depth cell. Supply one observed
+`inventory_nmol_m2` and `centroid_nm` per region. Set the centroid to
+`None` to preserve the prior shape within that region. A measured centroid
+exponentially tilts the reference cell populations (concentration times cell
+width) to match the observation. An exact endpoint places the entire regional
+stock at the endpoint. Zero prior cells retain zero mass; an observation
+outside the supported range raises an error. A chosen positive pseudocount
+must be included explicitly in the prior, with its provenance recorded.
+
+`python -m pilotsio.regional_constraints constraints.json` accepts schema
+`pilotsio.region_constraints.v1`, `parent_id`, `model_id`, `protocol_id`,
+`prior_id`, explicit `depth_unit` (nm), `inventory_unit` (nmol/m2) and
+`concentration_unit` (mol/m3), `edges_nm`, `region_edges_nm`,
+`prior_concentration_mol_m3` keyed by species, and `observations` keyed by
+the same species with one stock/centroid record per region. The source
+digest can be checked using `--expected-sha256`. The output carries the
+source and prior identifiers and is readable by `pilotsio.profile_moments`.
+The Python scalar `reconstruct_region` interface also accepts an optional
+`prior_concentration_mol_m3`. Existing calls retain their uniform-density
+default. A regional centroid constrains the first depth moment; higher
+moments remain dependent on the reference distribution.

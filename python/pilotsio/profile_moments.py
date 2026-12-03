@@ -17,19 +17,18 @@ def _density_with_centroid(amount, centers, widths):
     if reverse:
         coordinate = (centers[-1] - centers) / length
     target = probability @ coordinate
-    return _fit_counts(total, coordinate, target, widths)
+    return _fit_counts(total, coordinate, target, np.log(widths))
 
 
-def _fit_counts(total, coordinate, target, widths):
+def _fit_counts(total, coordinate, target, log_weights):
     if target == 0:
-        out = np.zeros_like(widths)
+        out = np.zeros_like(log_weights)
         out[np.argmin(coordinate)] = total
         return out
-    log_widths = np.log(widths)
 
     def probabilities(beta):
         with np.errstate(over="ignore", under="ignore"):
-            log_weight = log_widths - beta * coordinate
+            log_weight = log_weights - beta * coordinate
             weight = np.exp(log_weight - log_weight.max())
         return weight / weight.sum()
 
@@ -99,42 +98,62 @@ def project_profile(concentration_mol_m3, *, edges_nm, region_edges_nm, retain="
     return reconstructed.reshape(data.shape)
 
 
-def reconstruct_region(inventory_nmol_m2, centroid_nm, *, edges_nm):
-    """Reconstruct from two measured numbers on a region's target cells.
+def reconstruct_region(inventory_nmol_m2, centroid_nm, *, edges_nm,
+                       prior_concentration_mol_m3=None):
+    """Return cell concentrations from a regional inventory and optional centroid.
 
-    The centroid uses absolute coordinates in nm, with piecewise-constant
-    concentration in each cell. For a missing centroid (None), return a
-    uniform concentration. Empty stock requires a missing centroid.
-    A specified centroid beyond the hull of target centers is infeasible.
+    Depth is in nm, concentration in mol/m³ and inventory in nmol/m².
+    Cell population is proportional to width times prior concentration.
+    The default prior concentration is uniform. Supplying a centroid tilts
+    the prior to the measured value with minimum relative entropy. Zero
+    prior cells have zero support. Provide a positive prior explicitly if
+    unobserved cells may carry mass. Empty stock requires a missing centroid.
     """
     edges = _edges(edges_nm, "edges_nm")
     total = _real(inventory_nmol_m2, "inventory_nmol_m2")
     if total.ndim or total < 0:
         raise ValueError("inventory_nmol_m2 must be a nonnegative scalar")
-    w = np.diff(edges)
-    length = edges[-1] - edges[0]
-    if not np.isfinite(length):
+    widths = np.diff(edges)
+    if not np.isfinite(edges[-1] - edges[0]):
         raise ValueError("region width is unresolvable")
-    x = edges[:-1] + .5*w
-    if not np.isfinite(x).all() or np.any(np.diff(x) <= 0):
+    centers = edges[:-1] + .5 * widths
+    if not np.isfinite(centers).all() or np.any(np.diff(centers) <= 0):
         raise ValueError("cell centers are unresolvable")
+    prior = (np.ones_like(widths) if prior_concentration_mol_m3 is None
+             else _real(prior_concentration_mol_m3, "prior_concentration_mol_m3"))
+    if prior.shape != widths.shape or np.any(prior < 0):
+        raise ValueError("provide one nonnegative prior concentration per cell")
+    if total == 0:
+        if centroid_nm is not None:
+            raise ValueError("centroid is undefined at zero stock")
+        return np.zeros_like(widths)
+
+    support = prior > 0
+    depths = centers[support]
+    if not depths.size:
+        raise ValueError("positive inventory requires positive prior support")
+    log_weights = np.log(widths[support]) + np.log(prior[support])
+    probabilities = np.exp(log_weights - log_weights.max())
+    probabilities /= probabilities.sum()
     if centroid_nm is None:
-        result = np.full(w.shape, float(total)/length)
+        amount = float(total) * probabilities
     else:
         depth = _real(centroid_nm, "centroid_nm")
-        if depth.ndim or total == 0 or depth < x[0] or depth > x[-1]:
-            raise ValueError("centroid requires positive inventory and lies on the target center hull")
-        if w.size == 1:
-            result = np.asarray([total/w[0]])
+        if depth.ndim or depth < depths[0] or depth > depths[-1]:
+            raise ValueError("centroid outside the supported cell-center hull")
+        if depths.size == 1:
+            amount = np.array([float(total)])
         else:
-            span = x[-1]-x[0]
-            coord = (x-x[0])/span
-            target = (depth-x[0])/span
-            if target > (w/w.sum()) @ coord:
-                coord = (x[-1]-x)/span
-                target = (x[-1]-depth)/span
-            result = _fit_counts(float(total),coord,float(target),w)/w
-    if not np.isfinite(result).all() or not np.isclose((result*w).sum(), total, rtol=1e-12, atol=0):
+            span = depths[-1] - depths[0]
+            coordinate = (depths - depths[0]) / span
+            target = (depth - depths[0]) / span
+            if target > probabilities @ coordinate:
+                coordinate = (depths[-1] - depths) / span
+                target = (depths[-1] - depth) / span
+            amount = _fit_counts(float(total), coordinate, float(target), log_weights)
+    result = np.zeros_like(widths)
+    result[support] = amount / widths[support]
+    if not np.isfinite(result).all() or not np.isclose(result @ widths, total, rtol=1e-12, atol=0):
         raise ValueError("reconstructed concentration cannot represent this inventory")
     return result
 

@@ -5,14 +5,21 @@ from scipy import sparse
 from scipy.sparse.linalg import spsolve
 from scipy.special import exprel
 
-from device import AV, VT, Device, p0, stock
+from device import AV, F, VT, Device, p0, stock
 
 
 class BiasDevice(Device):
     """Apply the drain bias consistently to electrostatics and the hole reservoir."""
 
-    def __init__(self, n, w, drain_mV, n_film=None):
+    def __init__(self, n, w, drain_mV, n_film=None, *, fixed_charge_mol_m3=None):
         super().__init__(n, w, n_film)
+        self.fixed_charge_mol_m3 = None
+        if fixed_charge_mol_m3 is not None:
+            charge = np.asarray(fixed_charge_mol_m3)
+            if charge.shape != (n, n) or charge.dtype.kind not in "fiu" or not np.isfinite(charge).all():
+                raise ValueError("Fixed excess charge must be a finite (z, x) matrix in mol of elementary charges/m³.")
+            self.fixed_charge_mol_m3 = charge.astype(float, copy=True)
+            self.fixed_charge_mol_m3.flags.writeable = False
         self.drain_mV = float(drain_mV)
         if not np.isfinite(self.drain_mV):
             raise ValueError("The drain potential must be finite.")
@@ -25,14 +32,26 @@ class BiasDevice(Device):
         self.V = np.array([0., self.drain_mV * .001, gate * .001]) / VT
         self.rhs = np.bincount(self.contact, self.gc * self.V[self.ind], minlength=self.N)
         self.rhs[:self.H] -= self.scale * p0
+        if self.fixed_charge_mol_m3 is not None:
+            self.rhs += self.scale * self.fixed_charge_mol_m3.ravel()
+
+    def read(self, y, gate, q0=None):
+        values = super().read(y, gate, q0)
+        if q0 is not None and self.fixed_charge_mol_m3 is not None:
+            mobile = y[:self.N].sum() - y[self.N:2*self.N].sum() + (y[2*self.N:-2] - p0).sum()
+            charge = (mobile + self.fixed_charge_mol_m3.sum()) * self.vol * F * 1.e-6
+            values['gauss_pCm'] = abs(charge + values['Qs'] + values['Qd'] + values['Qg'])
+        return values
 
 
-def solve(n, w, drain, gate, stock_multiplier=1., n_film=None, *, species_mean_mol_m3=None):
+def solve(n, w, drain, gate, stock_multiplier=1., n_film=None, *, species_mean_mol_m3=None, fixed_charge_mol_m3=None):
     """Solve for one grid, common film offset (kBT), and drain/gate potentials (mV).
 
     Set the two independently conserved device-wide molar means (Na, Cl)
     with species_mean_mol_m3. A missing species may have zero inventory.
     The default uses one legacy stock multiplier for both species.
+    fixed_charge_mol_m3 adds a signed, immobile (z, x) source in mol of
+    elementary charges/m³, on top of the standard −p0 film background.
     n_film chooses the number of film rows within the n-row device mesh.
     Returns the configured device, stationary state, observables and fields.
     The state sets the two cumulative charge counters to zero.
@@ -53,7 +72,7 @@ def solve(n, w, drain, gate, stock_multiplier=1., n_film=None, *, species_mean_m
     occupied = mean_stock > 0
     normalizer = np.where(occupied, mean_stock, 1.)
 
-    device = BiasDevice(n, w, drain, n_film)
+    device = BiasDevice(n, w, drain, n_film, fixed_charge_mol_m3=fixed_charge_mol_m3)
     device.setgate(gate)
     cells, film = device.N, device.H
     hole_faces = slice(2 * device.i, None)

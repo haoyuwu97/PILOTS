@@ -23,6 +23,19 @@ def _nearest_even(numerator, denominator):
     return lower
 
 
+def _indices(start, stop, budget, strategy):
+    if strategy == "recent" or budget == 1:
+        return list(range(stop - budget, stop))
+    span = stop - start - 1
+    return [start + _nearest_even(j * span, budget - 1) for j in range(budget)]
+
+
+def _digest(identity):
+    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"),
+                           ensure_ascii=False).encode("utf-8")
+    return sha256(canonical).hexdigest()
+
+
 def select_frames(steps, *, start, stop, budget, strategy, parent_id, source_sha256):
     """Return the ordered global indices, timestep IDs and SHA-256 of a selection.
 
@@ -45,11 +58,7 @@ def select_frames(steps, *, start, stop, budget, strategy, parent_id, source_sha
     if strategy not in ("recent", "spaced"):
         raise ValueError("strategy must be 'recent' or 'spaced'")
 
-    if strategy == "recent" or budget == 1:
-        indices = list(range(stop - budget, stop))
-    else:
-        span = stop - start - 1
-        indices = [start + _nearest_even(j * span, budget - 1) for j in range(budget)]
+    indices = _indices(start, stop, budget, strategy)
 
     # Check the time ordering of the whole window, including unsampled frames.
     ids = []
@@ -64,11 +73,9 @@ def select_frames(steps, *, start, stop, budget, strategy, parent_id, source_sha
 
     identity = dict(parent_id=parent_id, source_sha256=source_sha256,
                     frame_indices=indices, step_ids=ids)
-    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"),
-                           ensure_ascii=False).encode("utf-8")
     return dict(identity, schema="pilotsio.frame_selection.v1",
                 window_start=start, window_stop=stop, budget=budget,
-                strategy=strategy, selection_sha256=sha256(canonical).hexdigest())
+                strategy=strategy, selection_sha256=_digest(identity))
 
 
 def main():

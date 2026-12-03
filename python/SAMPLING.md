@@ -51,3 +51,14 @@ mapping before constructing the values. Means weight observed frames equally;
 nonuniformly spaced observations may require another weighting for a
 continuous-time integral. One receipt can be shared across all correlated
 observables. Overlapping windows from one parent retain their shared history.
+
+For a prespecified nonuniform design, call
+`select_frame_indices(steps, frame_indices=indices, start=start, stop=stop, parent_id=parent_id, source_sha256=verified_digest)`.
+Indices are absolute source indices, distinct, increasing and inside the
+eligible half-open window. The returned v1 receipt records strategy `explicit`
+and uses the same identity hash as an automatic selection containing those
+exact observations. Keep the scientific definition of the custom policy
+alongside the receipt. Using the exclusive forecast-origin index as `stop`
+rejects any selected frame at or beyond that origin. Earlier package versions
+that only generate automated selections can continue to emit `recent` and
+`spaced` receipts directly for this reducer.

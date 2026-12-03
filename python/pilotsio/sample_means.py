@@ -4,7 +4,7 @@ import re
 
 import numpy as np
 
-from .sampling import _digest, _indices, _integer
+from .sampling import _check_indices, _digest, _indices, _integer
 
 
 def _plan(selection, parent_id, source_sha256):
@@ -16,15 +16,18 @@ def _plan(selection, parent_id, source_sha256):
     stop = _integer(selection.get("window_stop"), "window_stop")
     budget = _integer(selection.get("budget"), "budget")
     strategy = selection.get("strategy")
-    if start < 0 or not 1 <= budget <= stop - start or strategy not in ("recent", "spaced"):
+    if start < 0 or not 1 <= budget <= stop - start or strategy not in ("recent", "spaced", "explicit"):
         raise ValueError("invalid selection window, budget or strategy")
     if not all(isinstance(selection.get(name), (tuple, list)) and len(selection[name]) == budget
                for name in ("frame_indices", "step_ids")):
         raise ValueError("selection requires one index and timestep per budgeted observation")
     indices = [_integer(v, "frame index") for v in selection["frame_indices"]]
     steps = [_integer(v, "step") for v in selection["step_ids"]]
-    if indices != _indices(start, stop, budget, strategy) or any(b <= a for a, b in zip(steps, steps[1:])):
-        raise ValueError("receipt indices or timesteps disagree with the acquisition policy")
+    _check_indices(indices, start, stop)
+    if strategy != "explicit" and indices != _indices(start, stop, budget, strategy):
+        raise ValueError("receipt indices disagree with the acquisition policy")
+    if any(b <= a for a, b in zip(steps, steps[1:])):
+        raise ValueError("receipt timesteps must increase strictly")
     identity = dict(parent_id=parent_id, source_sha256=source_sha256,
                     frame_indices=indices, step_ids=steps)
     if _digest(identity) != selection.get("selection_sha256"):
@@ -36,7 +39,7 @@ def mean_selected_frames(frames, selections, *, parent_id, source_sha256):
     """Return equally weighted means in selection order, preserving all observable axes.
 
     frames yields (integer timestep, scalar or array) starting at source index zero.
-    selections contains receipts from pilotsio.sampling.select_frames on this parent.
+    selections contains receipts from select_frames or select_frame_indices for this parent.
     Each visited timestep is checked, and a shared frame contributes to all its
     selections in the same pass. Iteration ends at the last selected observation.
     The caller authenticates source bytes and supplies common observable units.

@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from pilotsio.sampling import select_frames
+from pilotsio.sampling import select_frame_indices, select_frames
 from pilotsio.sample_means import mean_selected_frames
 
 
@@ -44,6 +44,18 @@ class TestSelectedMeans(unittest.TestCase):
                        valid[:3]+[(15, 3)]+valid[4:], valid[:3]+[(15, [np.nan])]+valid[4:]]:
             with self.assertRaises(ValueError):
                 mean_selected_frames(broken, [self.a], **self.source)
+
+    def test_explicit_indices(self):
+        custom = select_frame_indices(self.steps, start=1, stop=6, frame_indices=[1, 2, 4], **self.source)
+        self.assertEqual(custom["step_ids"], [10, 11, 28])
+        actual = mean_selected_frames(zip(self.steps, self.values), [custom, self.a], **self.source)
+        np.testing.assert_allclose(actual[0], self.values[[1, 2, 4]].mean(axis=0), atol=1e-14)
+        for indices in ([], [0, 1], [2, 6], [1, 2, 2], [1, 4, 3], [1.5, 2], [True]):
+            with self.subTest(indices=indices), self.assertRaises(ValueError):
+                select_frame_indices(self.steps, start=1, stop=6, frame_indices=indices, **self.source)
+        forged = dict(custom, window_start=2)
+        with self.assertRaises(ValueError):
+            mean_selected_frames([], [forged], **self.source)
 
     def test_scalar(self):
         result = mean_selected_frames(zip(self.steps, range(7)), [self.a, self.b], **self.source)

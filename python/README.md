@@ -433,3 +433,5 @@ as compact, sorted UTF-8 JSON with a trailing LF as in `pilotsio.layers`.
 The exporter holds the CSV in memory and revalidates the folded document
 for each block. Use it with compact block series.
 Run `python -I tests/installed_series.py` for a manufactured ZIP example.
+
+The [periodic face histogram guide](PERIODIC_FACES.md) covers separate inventories on opposite sides of a selected plane and conversion to device cell concentrations.

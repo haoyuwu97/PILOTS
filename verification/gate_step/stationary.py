@@ -27,18 +27,31 @@ class BiasDevice(Device):
         self.rhs[:self.H] -= self.scale * p0
 
 
-def solve(n, w, drain, gate, stock_multiplier=1., n_film=None):
+def solve(n, w, drain, gate, stock_multiplier=1., n_film=None, *, species_mean_mol_m3=None):
     """Solve for one grid, common film offset (kBT), and drain/gate potentials (mV).
 
-    Both ionic species have the same independently conserved device-wide mean
-    concentration. The multiplier scales that mean from Device's base inventory.
+    Set the two independently conserved device-wide molar means (Na, Cl)
+    with species_mean_mol_m3. A missing species may have zero inventory.
+    The default uses one legacy stock multiplier for both species.
     n_film chooses the number of film rows within the n-row device mesh.
     Returns the configured device, stationary state, observables and fields.
     The state sets the two cumulative charge counters to zero.
     """
-    mean_stock = stock * stock_multiplier
-    if not np.isfinite(mean_stock) or mean_stock <= 0:
-        raise ValueError("Mean ionic inventory must be positive and finite.")
+    if species_mean_mol_m3 is None:
+        if not np.isscalar(stock_multiplier) or not np.isfinite(stock_multiplier) or stock_multiplier <= 0:
+            raise ValueError("Mean ionic inventory must be positive and finite.")
+        mean_stock = np.full(2, stock * stock_multiplier)
+    else:
+        if stock_multiplier != 1.:
+            raise ValueError("Choose explicit species means or the legacy multiplier.")
+        supplied = np.asarray(species_mean_mol_m3)
+        if supplied.shape != (2,) or supplied.dtype.kind not in "fiu":
+            raise ValueError("Supply Na and Cl means in mol/m³.")
+        mean_stock = supplied.astype(float)
+    if not np.isfinite(mean_stock).all() or (mean_stock < 0).any():
+        raise ValueError("Species means must be finite and nonnegative.")
+    occupied = mean_stock > 0
+    normalizer = np.where(occupied, mean_stock, 1.)
 
     device = BiasDevice(n, w, drain, n_film)
     device.setgate(gate)
@@ -59,8 +72,8 @@ def solve(n, w, drain, gate, stock_multiplier=1., n_film=None):
         phi = state[:cells]
         holes = state[cells:cells + film]
         mu = state[-2:]
-        sodium = mean_stock * np.exp(mu[0] - offset - phi)
-        chloride = mean_stock * np.exp(mu[1] - offset + phi)
+        sodium = mean_stock[0] * np.exp(mu[0] - offset - phi)
+        chloride = mean_stock[1] * np.exp(mu[1] - offset + phi)
         eta = potential_difference @ phi + device.bc[hole_faces]
         bernoulli = 1 / exprel(eta)
         p_left = holes[left]
@@ -68,7 +81,8 @@ def solve(n, w, drain, gate, stock_multiplier=1., n_film=None):
         flux = gf * ((p_left - p_right) * bernoulli - p_right * eta)
         charge = sodium - chloride + distribute_holes @ holes
         poisson = (device.P @ phi - device.rhs - device.scale * charge) / poisson_scale
-        inventory = np.array([sodium.mean(), chloride.mean()]) / mean_stock - 1
+        means = np.array([sodium.mean(), chloride.mean()])
+        inventory = np.where(occupied, means / normalizer - 1., mu)
         residual = np.r_[poisson, divergence @ flux, inventory]
         if not derivatives:
             return residual, sodium, chloride
@@ -85,8 +99,8 @@ def solve(n, w, drain, gate, stock_multiplier=1., n_film=None):
         dpo_phi = (device.P + sparse.diags(device.scale * (sodium + chloride))) / poisson_scale
         dpo_holes = -device.scale * distribute_holes / poisson_scale
         dpo_mu = sparse.csr_matrix(device.scale * np.column_stack((-sodium, chloride)) / poisson_scale)
-        dinv_phi = sparse.csr_matrix(np.vstack((-sodium, chloride)) / (mean_stock * cells))
-        dinv_mu = sparse.diags([sodium.mean() / mean_stock, chloride.mean() / mean_stock])
+        dinv_phi = sparse.csr_matrix(np.vstack((-sodium, chloride)) / (normalizer[:, None] * cells))
+        dinv_mu = sparse.diags(np.where(occupied, means / normalizer, 1.))
         jacobian = sparse.bmat([
             [dpo_phi, dpo_holes, dpo_mu],
             [divergence @ df_phi, divergence @ df_holes, sparse.csr_matrix((film, 2))],
@@ -98,6 +112,7 @@ def solve(n, w, drain, gate, stock_multiplier=1., n_film=None):
     phi = device.lu.solve(np.bincount(device.contact, device.gc * device.V[device.ind], minlength=cells))
     state = np.r_[phi, np.full(film, p0),
                   -np.log(np.exp(-phi - offset).mean()), -np.log(np.exp(phi - offset).mean())]
+    hole_rows = slice(cells, cells + film)
     for iteration in range(35):
         residual, jacobian = evaluate(state, derivatives=True)
         error = np.max(abs(residual))
@@ -105,8 +120,17 @@ def solve(n, w, drain, gate, stock_multiplier=1., n_film=None):
             break
         step = spsolve(jacobian, -residual)
         for halving in range(24):
-            trial = state + step / (2**halving)
-            if np.min(trial[cells:cells + film]) > 0 and np.max(abs(evaluate(trial)[0])) < error:
+            update = step / (2**halving)
+            trial = state + update
+            # Apply the Newton direction in log concentration. Its tangent is
+            # the same as the assembled hole-density Jacobian at this iterate.
+            # Strong ionic excess otherwise drives an intermediate hole density
+            # to zero even when the positive stationary solution is regular.
+            with np.errstate(over="ignore", under="ignore"):
+                trial[hole_rows] = state[hole_rows] * np.exp(update[hole_rows] / state[hole_rows])
+            if not np.isfinite(trial).all() or np.min(trial[hole_rows]) <= 0:
+                continue
+            if np.max(abs(evaluate(trial)[0])) < error:
                 state = trial
                 break
         else:
@@ -129,13 +153,14 @@ def solve(n, w, drain, gate, stock_multiplier=1., n_film=None):
         max_residual=max(abs(residual)), max_species_rate_mol_m3_ns=max(abs(rate[:-2])),
         poisson_V_consistency=VT * max(abs(state[:cells] - recovered_phi)),
         max_ionic_flux_mol_m2_s=max(abs(ionic_flux)),
-        inventory_mol_m3=max(abs(sodium.mean() - mean_stock), abs(chloride.mean() - mean_stock)),
+        inventory_mol_m3=max(abs(np.array([sodium.mean(), chloride.mean()]) - mean_stock)),
         terminal_sum_uA_m=abs(currents.sum()), drain_integration_uA_m=abs(drain_face_current - currents[1]),
         ID_uA_m=drain_face_current, IS_uA_m=currents[0], Qg_pC_m=charge[2], Qd_pC_m=charge[1],
         Qs_pC_m=charge[0], IG_steady_A_m=0., pmean_mol_m3=holes.mean(),
         Na_film_1e9_m=sodium[:film].sum() * AV * device.vol * 1.e-27,
         Cl_film_1e9_m=chloride[:film].sum() * AV * device.vol * 1.e-27,
-        na_mu_over_kT=state[-2], cl_mu_over_kT=state[-1],
+        na_mu_over_kT=state[-2] if occupied[0] else None,
+        cl_mu_over_kT=state[-1] if occupied[1] else None,
     )
     limits = {"terminal_sum_uA_m": 1.e-5, "max_ionic_flux_mol_m2_s": 1.e-8,
               "inventory_mol_m3": 1.e-9, "max_species_rate_mol_m3_ns": 1.e-8}

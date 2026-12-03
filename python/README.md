@@ -619,3 +619,20 @@ channel means, variances and earlier-to-later cross-covariance in counts squared
 Run each admissible joint time history separately if assignments are ambiguous.
 Shared observation error can generate anticorrelation in neighboring changes.
 Conversion to physical flux requires separate area, time and event evidence.
+
+### ID-resolved observed passages through a periodic interface band
+
+`python -m pilotsio.core_passages observations.jsonl --half-width 0.01 --tick-unit ps --max-gap 5`
+streams passage and end-of-segment records. Each input line contains
+`history_id`, integer `tick`, and the wrapped fractional coordinates, integer
+image indices, stable IDs and moving plane position accepted by `PlaneFrame`.
+Pass `(history_id, tick, PlaneFrame)` triples to the Python function
+`iter_core_passages`. A particle may enter a band at one observation and
+reach the opposite core several observations later. Each passage is bracketed
+by definite observations in distinct lifted cores, and reversals refer to
+successive witnessed switches by that ID. Separate plane streams label the
+two interfaces of a periodic slab. A wider temporal gap ends each track if
+`--max-gap` is supplied. Segment summaries retain all IDs, including IDs that
+never reached a core. Earlier residence age and within-bracket recrossings
+are unresolved. All widths are fractions of a period, with core k occupying
+the half-open interval [k+w,k+1−w).

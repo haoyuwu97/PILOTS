@@ -11,12 +11,13 @@ from device import AV, VT, Device, p0, stock
 class BiasDevice(Device):
     """Apply the drain bias consistently to electrostatics and the hole reservoir."""
 
-    def __init__(self, n, w, drain_mV):
-        super().__init__(n, w)
+    def __init__(self, n, w, drain_mV, n_film=None):
+        super().__init__(n, w, n_film)
         self.drain_mV = float(drain_mV)
         if not np.isfinite(self.drain_mV):
             raise ValueError("The drain potential must be finite.")
-        self.bc[-n:] = np.where(self.ind[:n] == 1, self.drain_mV * .001 / VT, 0.)
+        contacts = self.hole_contacts
+        self.bc[-contacts:] = np.where(self.ind[:contacts] == 1, self.drain_mV * .001 / VT, 0.)
 
     def setgate(self, gate):
         if not np.isfinite(gate):
@@ -26,11 +27,12 @@ class BiasDevice(Device):
         self.rhs[:self.H] -= self.scale * p0
 
 
-def solve(n, w, drain, gate, stock_multiplier=1.):
+def solve(n, w, drain, gate, stock_multiplier=1., n_film=None):
     """Solve for one grid, common film offset (kBT), and drain/gate potentials (mV).
 
     Both ionic species have the same independently conserved device-wide mean
     concentration. The multiplier scales that mean from Device's base inventory.
+    n_film chooses the number of film rows within the n-row device mesh.
     Returns the configured device, stationary state, observables and fields.
     The state sets the two cumulative charge counters to zero.
     """
@@ -38,7 +40,7 @@ def solve(n, w, drain, gate, stock_multiplier=1.):
     if not np.isfinite(mean_stock) or mean_stock <= 0:
         raise ValueError("Mean ionic inventory must be positive and finite.")
 
-    device = BiasDevice(n, w, drain)
+    device = BiasDevice(n, w, drain, n_film)
     device.setgate(gate)
     cells, film = device.N, device.H
     hole_faces = slice(2 * device.i, None)

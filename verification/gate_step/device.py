@@ -4,6 +4,7 @@ import scipy.sparse as sp
 from scipy.sparse.linalg import splu
 from scipy.special import exprel
 from scipy.integrate import BDF, solve_ivp
+from operator import index
 AV=6.02214076e23
 F=AV*1.602176634e-19
 VT=1.380649e-23*300/1.602176634e-19
@@ -12,15 +13,28 @@ p0=1e25/AV
 stock=p0*(1+np.exp(-2.5))/2
 
 class Device:
-    """Gate voltage in mV. Face flux is outward on the two hole contacts."""
-    def __init__(self,n,W):
+    """Gate voltage in mV. Positive contact flux is outward from the film.
+
+    The 60 nm by 24 nm domain uses n rows and n columns. The bottom
+    n_film rows contain mobile holes and a negative fixed background.
+    """
+    def __init__(self,n,W,n_film=None):
+        n = index(n)
         if n<4 or n%2 or not np.isfinite(W): raise ValueError("invalid grid or offset")
+        if n_film is None:
+            n_film = n // 2
+        if isinstance(n_film, (bool, np.bool_)):
+            raise ValueError("n_film must count film rows")
+        self.n_film = n_film = index(n_film)
+        if not 0 < n_film < n:
+            raise ValueError("n_film must leave at least one cell in both domains")
+        self.hole_contacts = nc = 2*n_film
         self.n,self.W=n,W
         self.dx=dx=60/n
         self.dz=dz=24/n
         self.vol=dx*dz
         self.N=N=n*n
-        self.H=H=N//2
+        self.H=H=n*n_film
         self.k=k=2*N+H
         self.L=k+2
         grid=np.arange(N).reshape(n,n)
@@ -33,9 +47,9 @@ class Device:
             s=right<v
             return sp.csr_matrix((np.r_[np.ones(len(i)),-np.ones(s.sum())],(np.r_[i,i[s]],np.r_[left,right[s]])),(len(i),v))
         l,r,g=pairs(grid)
-        u,v,h=pairs(grid[:n//2])
-        self.contact=contact=np.r_[grid[:n//2,0],grid[:n//2,-1],grid[-1,:]]
-        self.ind=ind=np.repeat([0,1,2],[n//2,n//2,n])
+        u,v,h=pairs(grid[:n_film])
+        self.contact=contact=np.r_[grid[:n_film,0],grid[:n_film,-1],grid[-1,:]]
+        self.ind=ind=np.repeat([0,1,2],[n_film,n_film,n])
         self.gc=gc=np.where(ind==2,2*70*dx/dz,2*30*dz/dx)
         def coefficient(a,b):
             return np.where(l>=H,b,np.where(r<H,a,2*a*b/(a+b)))
@@ -47,16 +61,16 @@ class Device:
         self.Q=sp.csr_matrix((self.scale*np.r_[np.ones(N),-np.ones(N),np.ones(H)],
                   (np.arange(k)%N,np.arange(k))),shape=(N,k+2))
         self.mass=sp.bmat([[sp.eye(k+2),None],[-self.Q,self.P]],format='csc')
-        self.l=np.r_[l,l+N,u+2*N,contact[:n]+2*N]
-        self.r=np.r_[r,r+N,v+2*N,np.full(n,k+2)]
+        self.l=np.r_[l,l+N,u+2*N,contact[:nc]+2*N]
+        self.r=np.r_[r,r+N,v+2*N,np.full(nc,k+2)]
         ion=coefficient(.02,.10)*g
-        self.gf=np.r_[ion,ion,.3*h,np.full(n,.6*dz/dx)]
+        self.gf=np.r_[ion,ion,.3*h,np.full(nc,.6*dz/dx)]
         self.i=len(g)
         A=incidence(k,self.l,self.r)
         self.T=(-A @ self.Q[:,:k].T/self.scale).tocsr()
         offset=np.where(np.arange(N)<H,W,0.)
-        self.bc=np.r_[-B@offset,-B@offset,np.zeros(len(h)),np.where(ind[:n]==1,-.03/VT,0.)]
-        self.net=sp.csr_matrix((np.full(n,F*1e-6),(ind[:n],np.arange(len(self.gf)-n,len(self.gf)))),shape=(2,len(self.gf)))
+        self.bc=np.r_[-B@offset,-B@offset,np.zeros(len(h)),np.where(ind[:nc]==1,-.03/VT,0.)]
+        self.net=sp.csr_matrix((np.full(nc,F*1e-6),(ind[:nc],np.arange(len(self.gf)-nc,len(self.gf)))),shape=(2,len(self.gf)))
         self.div=sp.vstack([-A.T/self.vol,self.net],format='csr')
         self.zero=np.zeros(N)
     def setgate(self,gate):
@@ -72,8 +86,8 @@ class Device:
         small=np.abs(eta)<1.e-4
         bp=np.where(small,-.5+eta/6-eta**3/180,b*(1-b-eta)/np.where(small,1,eta))
         i=np.arange(len(b))
-        deriv=sp.csr_matrix((np.r_[self.gf*b,(-self.gf*(b+eta))[:-self.n]],
-            (np.r_[i,i[:-self.n]],np.r_[self.l,self.r[:-self.n]])),(len(b),self.L))
+        deriv=sp.csr_matrix((np.r_[self.gf*b,(-self.gf*(b+eta))[:-self.hole_contacts]],
+            (np.r_[i,i[:-self.hole_contacts]],np.r_[self.l,self.r[:-self.hole_contacts]])),(len(b),self.L))
         dv=sp.diags(self.gf*((cl-cr)*bp-cr))@self.T
         return sp.vstack([self.div@sp.hstack([deriv,dv]),
                           sp.csr_matrix((self.N,self.N+self.L))],format='csc')
@@ -103,7 +117,7 @@ class Device:
         if q0 is None:return q
         cur=self.net@f*1000
         acc=np.r_[y[-2:],0]-q+q0
-        start=n*(n-1)+n*(n//2-1)
+        start=n*(n-1)+n*(self.n_film-1)
         j=[-f[k:k+n].sum()/60 for k in (start,start+self.i)]
         a=y[:N];b=y[N:2*N];c=y[2*N:-2]
         total=a.sum()-b.sum()+(c-p0).sum()
@@ -117,15 +131,15 @@ class Device:
         n,N=self.n,self.N
         phi,flux=self.flux(y)
         out=dict(phi=VT*phi.reshape(n,n),Na=y[:N].reshape(n,n),Cl=y[N:2*N].reshape(n,n),
-                 p=y[2*N:-2].reshape(n//2,n))
-        out['hole_ec_potential']=out['phi'][:n//2]+VT*np.log(out['p']/p0)
+                 p=y[2*N:-2].reshape(self.n_film,n))
+        out['hole_ec_potential']=out['phi'][:self.n_film]+VT*np.log(out['p']/p0)
         for j,name in enumerate(['Na_J','Cl_J','je']):
-            nz=n if j<2 else n//2
+            nz=n if j<2 else self.n_film
             r=flux[j*self.i:]*(F if j==2 else 1)
             nxfaces=(n-1)*nz
             a=np.zeros((nz,n+1));b=np.zeros((nz+1,n))
             a[:,1:-1]=r[:nxfaces].reshape(nz,n-1)/self.dz
             b[1:-1]=r[nxfaces:nxfaces+n*(nz-1)].reshape(nz-1,n)/self.dx
-            if j==2:a[:,0]=-r[-n:-nz]/self.dz; a[:,-1]=r[-nz:]/self.dz
+            if j==2:a[:,0]=-r[-self.hole_contacts:-nz]/self.dz; a[:,-1]=r[-nz:]/self.dz
             out[name+'x']=a;out[name+'z']=b
         return out

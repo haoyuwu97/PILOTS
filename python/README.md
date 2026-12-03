@@ -690,3 +690,36 @@ the reconstructed concentration in each original cell. Add
  "edges_nm":[0,1,2,2.5,5],"region_edges_nm":[0,2,5],
  "concentration_mol_m3":{"cation":[1,2,4,3],"anion":[2,1,3,3]}}
 ```
+
+### Completed core-to-core passages from anonymous inventories
+
+`pilotsio.buffered_passages.iter_buffered_passages` accepts a stream of
+`(time, first-core stock, second-core stock)` for a conserved species in two
+disjoint cores. The remainder occupies a buffer. A trajectory can pass through
+that buffer for several frames before reaching the opposite core. The method
+infers sharp, jointly attainable lower bounds in each direction with constant
+working memory. Initial buffer occupants have unknown histories. A first visit
+alone contributes zero. A gap longer than the optional limit censors the
+interval and resets the label history. Counts use exact integers. For
+continuous conserved amounts, set `counts=False` and supply extensive values
+in the same units throughout. Each stream represents one species, parent,
+region definition and conserved total.
+
+Let q denote the amount last seen in the first core. Its feasible interval at
+each observation is [first, total − second]. The interval of optimal states is
+intersected with the next interval whenever they overlap. If they are disjoint,
+the gap is the least possible displacement of q toward the new interval and
+is charged to that direction. The two nearest endpoints attain this cost.
+A path between successive q values can be realized by retaining all labels
+except the required change and distributing each label between its core and
+the buffer. Thus both directional bounds are achieved by one assignment.
+Sampling retains finite-time information only. Additional offsetting exchanges
+and between-frame recrossings can be invisible.
+
+The CSV columns are `time,first,second`. The CLI emits JSON lines with
+cumulative amounts, contributing segment number, units and feasible optimal
+last-core interval.
+
+```sh
+python -m pilotsio.buffered_passages stocks.csv --total 44 --unit ions --time-unit ps
+```

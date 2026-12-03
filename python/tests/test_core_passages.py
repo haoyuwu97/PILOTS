@@ -44,6 +44,11 @@ class CorePassagesTest(unittest.TestCase):
         self.assertEqual(out[0]["signed_minimum"],-2)
         self.assertEqual(out[1]["first_core_tick"],1)
 
+    def test_zero_band_uses_both_sides_of_a_nearby_plane(self):
+        out=self.observe([frame(0,[0.],plane=1e-20),frame(1,[2e-20],plane=1e-20)], w=0.)
+        self.assertEqual(out[0]["signed_minimum"],1)
+        self.assertEqual(out[0]["last_departure_core_tick"],0)
+
     def test_invalid_temporal_or_cohort_support(self):
         for seq in [[frame(2,[.2]),frame(2,[.3])], [frame(2,[.2]),frame(3,[.2],ids=[8])]]:
             with self.assertRaises(ValueError):

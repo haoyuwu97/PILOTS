@@ -81,8 +81,9 @@ def iter_core_passages(observations, *, half_width, tick_unit, max_gap=None):
         # Compare wrapped fractions against the band before adding integer
         # images. This keeps image indices exact even beyond float precision.
         floor = np.floor(fraction).astype(np.int64)
-        within = fraction-floor
-        valid = (within >= w) & (within < 1.-w)
+        left_distance = fraction-floor
+        right_distance = (floor+1)-fraction
+        valid = (left_distance >= w) & (right_distance > w)
         for pid, im, k, keep in zip(ids, image, floor, valid):
             if not keep:
                 continue

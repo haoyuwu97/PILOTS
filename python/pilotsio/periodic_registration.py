@@ -20,15 +20,21 @@ class PhaseFit:
     feasible_intervals: tuple
 
 
+def _phase_knots(source, target):
+    """Phases where a target cell-average changes its slope."""
+    period = float(source[-1] - source[0])
+    if not np.isfinite(period) or period <= 0.:
+        raise ValueError('Source period must be positive and finite')
+    crossings = np.remainder(source[:-1], period)[:, None] - np.remainder(target, period)[None, :]
+    return np.unique(np.r_[0., np.remainder(crossings, period).ravel(), period])
+
+
 def _fit(source, values, target, obs, scale, selected, budget, orientation):
     period = float(source[-1] - source[0])
     if orientation == 'reflected':
         values = values[..., ::-1]
         source = source[0] + (source[-1] - source[::-1])
-    # Each projected average is affine until one of its edges crosses a source edge.
-    # Reduce both coordinates first, as in periodic_cell_averages.
-    crossings = np.remainder(source[:-1], period)[:, None] - np.remainder(target, period)[None, :]
-    knots = np.unique(np.r_[0., np.remainder(crossings, period).ravel(), period])
+    knots = _phase_knots(source, target)
     def residual(phase):
         prediction = periodic_cell_averages(values, source_edges=source, target_edges=target, phase=phase)
         r = (prediction[selected] - obs) / scale

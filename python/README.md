@@ -1011,3 +1011,34 @@ can be removed jointly before streaming. The SHA-256 covers each decimal step
 and a newline, plus one extra newline after each block. Working storage for
 spatial covariance is quadratic in the number of cells and constant with
 respect to frames and blocks.
+
+### Translation of a measured periodic field across finite apertures
+
+`pilotsio.periodic_readouts.periodic_linear_readouts` carries all field
+features through the same continuous translation. Supply intensive values in
+(feature, source cell) order, physical edges on both axes of transfer and
+weights in (readout, feature, target cell) order. Use the histograms extra.
+Each readout contracts these weights with the target cell averages. For a
+finite-window average, weight a target cell by its share of the window length.
+
+```python
+import numpy as np
+from pilotsio.periodic_readouts import periodic_linear_readouts
+
+r = periodic_linear_readouts([[0, 2], [3, 1]], source_edges=[0, 1, 2],
+                             target_edges=[0, 1], weights=np.eye(2)[:, :, None])
+assert np.allclose(r.mean, [1, 2])
+assert np.allclose(r.covariance, [[1/3, -1/3], [-1/3, 1/3]])
+assert np.isclose(r.fraction_in_bounds([.5, 1.25], [1.5, 2]), .25)
+```
+
+A single source field is periodically repeated with the source coordinate
+equal to the target coordinate plus the translation. Each segment between
+returned phase edges is affine; component extrema occur at the knots. The
+covariance weights translations uniformly over one period. This is a
+specified spatial registration ensemble, conditional on the observed field.
+With S source cells and T target cells there are at most S(T+1)+2 knots.
+Each knot projects the complete field, so both numerical cost and output size
+depend on the number of distinct crossings. Whole-period apertures give
+translation-invariant means. The joint bounds operation measures the fraction
+of the period that obeys all inclusive readout limits simultaneously.

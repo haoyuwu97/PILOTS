@@ -15,14 +15,17 @@ jobs:
     strategy:
       matrix:
         include:
-          - {shared: "OFF", openmp: "ON", expect_openmp: "1"}
-          - {shared: "ON", openmp: "OFF", expect_openmp: "0"}
+          - {cxx: "g++", shared: "OFF", openmp: "ON", expect_openmp: "1"}
+          - {cxx: "clang++", shared: "ON", openmp: "OFF", expect_openmp: "0"}
     env:
+      CXX: ${{ matrix.cxx }}
       OMP_NUM_THREADS: 1
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=${{ matrix.shared }} -DPILOTS_ENABLE_OPENMP=${{ matrix.openmp }}
+        run: |
+          "$CXX" --version
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=${{ matrix.shared }} -DPILOTS_ENABLE_OPENMP=${{ matrix.openmp }}
       - name: Build
         run: cmake --build build --parallel 2
       - name: Run regressions

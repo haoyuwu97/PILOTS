@@ -21,10 +21,16 @@ class PeriodicReadoutTest(unittest.TestCase):
     def test_full_periods_and_flat_bounds(self):
         orbit = periodic_linear_readouts([[1, 7]], source_edges=[1, 3, 4], target_edges=[-9, 0],
                                          weights=[[[2]], [[0]]])
-        np.testing.assert_array_equal(orbit.mean, [6, 0])
+        # The complete-period average is 2 * (2/3 + 7/3). Fused and
+        # unfused sums of the rounded cell weights can differ by one ulp.
+        np.testing.assert_allclose(orbit.mean[0], 6., rtol=0., atol=np.spacing(6.))
+        self.assertEqual(orbit.mean[1], 0.)
         np.testing.assert_array_equal(orbit.covariance, np.zeros((2, 2)))
-        self.assertEqual(orbit.fraction_in_bounds([6, 0], [6, 0]), 1)
-        self.assertEqual(orbit.fraction_in_bounds([6, 1], [6, 2]), 0)
+        # Inclusive bounds apply to the actual, constant floating-point readout.
+        plateau = orbit.values[0]
+        np.testing.assert_array_equal(orbit.values, np.broadcast_to(plateau, orbit.values.shape))
+        self.assertEqual(orbit.fraction_in_bounds(plateau, plateau), 1)
+        self.assertEqual(orbit.fraction_in_bounds([plateau[0], 1], [plateau[0], 2]), 0)
 
     def test_irregular_grid_direct_averages_and_moments(self):
         src = [2., 2.75, 3., 4.]; target = [-.25, .4, 1., 2.75]

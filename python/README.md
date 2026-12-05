@@ -952,3 +952,27 @@ summary = paired_log_contrast(
 )
 # log(2); the species were seen at different times in reference cell 0.
 ```
+
+### Gross core passages with unresolved particle identity
+
+Use `pilotsio.passage_bounds.iter_gross_passage_bounds` when only integer
+counts in two disjoint cores survive from a trajectory. A saved-frame visit
+to the opposite core counts once per particle, even if one or more samples
+lie in the intervening band. Each first observed core initializes that
+particle. The exact minimum and maximum apply to all identity assignments
+consistent with the supplied counts. They are deterministic limits.
+
+```python
+from pilotsio.passage_bounds import iter_gross_passage_bounds
+
+rows = [(0.0, 3, 1), (1.0, 2, 2), (2.0, 3, 1)]
+last = list(iter_gross_passage_bounds(rows, total=4))[-1]
+assert (last.minimum, last.maximum) == (2, 6)
+```
+
+Rows hold time and counts in the first and second core of one fixed population.
+Use a separate call per parent and species. A positive `max_gap` in the time
+column’s units resets memory across acquisition interruptions. The maximum
+assumes every allowed identity permutation is accessible. Unseen passages
+between saved frames require extra temporal information. Runtime increases
+with the number of particles in the intervening band.

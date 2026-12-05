@@ -803,3 +803,26 @@ The Python scalar `reconstruct_region` interface also accepts an optional
 `prior_concentration_mol_m3`. Existing calls retain their uniform-density
 default. A regional centroid constrains the first depth moment; higher
 moments remain dependent on the reference distribution.
+
+### Finite exposure on an irregular observation grid
+
+`pilotsio.exposure.average_exposures` returns the mean and time integral of
+each observable over explicit acquisition windows. Columns share the original
+time grid and integration weights. With times in ns and currents in A/m, the
+integral has units of (A/m) ns. Multiply it by 1e-9 for C/m.
+
+```python
+from pilotsio.exposure import average_exposures
+
+sample = average_exposures(
+    [0, 1, 1, 4], [2., 2., 8., 8.], [[0, 4]],
+    segments=["before", "before", "after", "after"], max_gap=3,
+)
+assert sample.mean[0] == 6.5
+```
+
+Linear interpolation is assumed within each recorded interval. The original
+spacing and number of intervals contributing to each window are returned in
+`largest_spacing` and `intervals`. Adjacent segments can supply both sides
+of an instantaneous change at a shared time. An exposure covering unsampled
+time between segments raises an error.

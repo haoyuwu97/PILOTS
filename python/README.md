@@ -976,3 +976,38 @@ column’s units resets memory across acquisition interruptions. The maximum
 assumes every allowed identity permutation is accessible. Unseen passages
 between saved frames require extra temporal information. Runtime increases
 with the number of particles in the intervening band.
+
+### Synchronous profile covariance in temporal blocks
+
+Install the `histograms` extra for NumPy support. `paired_profile_covariance`
+accepts a stream of nonempty temporal blocks from one parent. Each frame supplies
+one integer step and both concentration profiles on registered cells, in a common
+unit. The species-major output preserves every same-cell and cross-cell term.
+This permits evaluating an integrated observable with `w @ covariance @ w`.
+Supply volume or depth weights in `w` as required by the readout.
+
+```python
+import numpy as np
+from pilotsio.paired_concentration import paired_profile_covariance
+
+blocks = [
+    [(10, {"A": [2, 0], "B": [3, 1]}), (20, {"A": [1, 1], "B": [2, 2]})],
+    [(40, {"A": [0, 2], "B": [3, 1]})],
+]
+obs = paired_profile_covariance(blocks, species=["A", "B"],
+                                cells=["lower", "upper"],
+                                concentration_unit="mol/m3", history_id="fluid-1")
+cov = np.asarray(obs["covariance"])
+```
+
+The within-block covariance and covariance of block means sum to the full
+finite-record covariance. All three use the total number of observations in
+their normalization, including singleton blocks. Their units are the square of
+the concentration unit. For the hypothetical product of each block's species
+marginals, the within-block cross-species submatrix vanishes, and the between
+term and within-species submatrices stay as observed. This construction has
+no ensemble independence or prediction-interval interpretation. Missing frames
+can be removed jointly before streaming. The SHA-256 covers each decimal step
+and a newline, plus one extra newline after each block. Working storage for
+spatial covariance is quadratic in the number of cells and constant with
+respect to frames and blocks.

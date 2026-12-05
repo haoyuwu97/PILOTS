@@ -1,5 +1,5 @@
 """Volume-weighted spatial contrasts of two time-averaged concentration fields."""
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 
@@ -93,3 +93,98 @@ def paired_log_contrast(concentration, *, cell_volumes, reference_cells, sample_
                 observation_count=channels[0].shape[0], positive_observations=dict(zip(species, seen.tolist())),
                 simultaneous_positive_observations=simultaneous.tolist(), reference=ref, sample=target,
                 reference_minus_sample=value)
+
+
+def paired_profile_covariance(blocks, *, species, cells, concentration_unit, history_id):
+    """Accumulate the spatial covariance of two synchronous concentration profiles.
+
+    Each nonempty block yields ordered (integer step, {name: profile}) pairs
+    from one history. Every profile follows the supplied cell order; each
+    complete observed frame carries equal weight. Step values must increase
+    across block boundaries. Input gaps do not create interpolated frames.
+    The population covariance uses N as its denominator. Its within term
+    pools centered block sums divided by N, and its between term weights
+    block means by frame counts. Features are species-major, then cell-major.
+    The stream is consumed once. Arrays have fixed size O((2*cells)**2)
+    independently of the lengths and number of blocks.
+    """
+    from hashlib import sha256
+    from numbers import Integral
+
+    if concentration_unit not in ('mol/m3', 'mol/L', 'mmol/L', 'sites/nm3', 'sites/angstrom3'):
+        raise ValueError('unsupported common concentration unit')
+    _token(history_id, 'history ID')
+    if any(not isinstance(seq, Sequence) or isinstance(seq, (str, bytes)) for seq in (species, cells)):
+        raise ValueError('supply ordered sequences of species and cell names')
+    names = [_token(x, 'species name') for x in species]
+    labels = [_token(x, 'cell name') for x in cells]
+    required = set(names)
+    if len(names) != 2 or len(required) != 2:
+        raise ValueError('supply two different species names')
+    if not labels or len(set(labels)) != len(labels):
+        raise ValueError('supply distinct cell names')
+
+    size = 2 * len(labels)
+    mean = np.zeros(size)
+    within = np.zeros((size, size))
+    between = np.zeros_like(within)
+    first = last = None
+    count = block_count = 0
+    schedule = sha256()
+
+    # Weighted outer products of shifts are symmetric and positive semidefinite.
+    # Keeping the between term separately also retains very small within noise.
+    with np.errstate(over='raise', invalid='raise'):
+        for block in blocks:
+            n = 0
+            block_mean = np.zeros(size)
+            for step, concentrations in block:
+                if isinstance(step, bool) or not isinstance(step, Integral):
+                    raise ValueError('frame steps must be integers')
+                step = int(step)
+                if last is not None and step <= last:
+                    raise ValueError('frame steps must strictly increase across the full history')
+                if not isinstance(concentrations, Mapping) or set(concentrations) != required:
+                    raise ValueError('each frame needs exactly the same two named species')
+                channels = []
+                for name in names:
+                    data = np.asarray(concentrations[name])
+                    if (data.shape != (len(labels),) or data.dtype.kind not in 'iuf'
+                            or data.dtype.itemsize > 8 or not np.isfinite(data).all() or (data < 0).any()):
+                        raise ValueError('supply a finite nonnegative concentration per cell')
+                    channels.append(data.astype(float, copy=False))
+                x = np.concatenate(channels)
+                if n:
+                    delta = x - block_mean
+                    within += np.outer(delta*(n/(n+1)), delta)
+                    block_mean += delta/(n+1)
+                else:
+                    block_mean[:] = x
+                n += 1
+                if first is None:
+                    first = step
+                last = step
+                schedule.update(f'{step}\n'.encode('ascii'))
+            if n == 0:
+                raise ValueError('empty temporal block')
+            schedule.update(b'\n')
+            if count:
+                delta = block_mean - mean
+                between += np.outer(delta*(count*(n/(count+n))), delta)
+                mean += delta*(n/(count+n))
+            else:
+                mean[:] = block_mean
+            count += n
+            block_count += 1
+
+        if not count:
+            raise ValueError('no paired observations')
+        within /= count
+        between /= count
+        total = within + between
+    return dict(schema='pilotsio.paired_profile_covariance.v1', history_id=history_id,
+                species=names, cells=labels, concentration_unit=concentration_unit,
+                observation_count=count, block_count=block_count, first_step=first,
+                last_step=last, step_and_block_sha256=schedule.hexdigest(),
+                mean=mean.tolist(), within=within.tolist(), between=between.tolist(),
+                covariance=total.tolist())

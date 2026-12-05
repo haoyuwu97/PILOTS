@@ -832,3 +832,14 @@ time between segments raises an error.
 `pilotsio.scan_cycles.integrate_scan_cycle(times, drive, observations)` integrates one outward and return excursion in acquisition order. Install the NumPy extra with `pip install '.[histograms]'`. Input times and drive are one-dimensional vectors. Trailing observable axes may index species, positions, or readouts observed together.
 
 The result exposes the union of drive knots and the opening (increasing minus decreasing branch) on the left and right of each interval. The signed integral has units of observable times drive. The positive and negative integrals split linear zero crossings before accumulation, so cancellation is visible. Differently spaced legs, repeated values during holds, and one-sided observations at a reversal are supported. Matching drive endpoints and exactly one reversal are required. Split repeated cycles before integration. The piecewise-linear interpolation does not infer unsampled curvature or enforce a periodic response.
+
+### Occupied runs from regional counts
+
+`pilotsio.occupancy_runs.iter_occupancy_runs(observations, tick_unit="step", threshold=1, max_gap=None)`
+consumes a stream of `(history_id, integer_tick, nonnegative_integer_count)` for one history.
+Each output gives the first and last occupied ticks, sample count, peak inventory and the
+nearest observed below-threshold ticks on either side. A missing neighbor is labeled
+`history_start`, `history_end` or `gap`. A gap greater than `max_gap` starts a new segment.
+The iterator uses constant memory. Its runs describe observed regional occupancy.
+Individual residence times require stable particle identities, and faster exits or
+reentries can occur between any two observations.

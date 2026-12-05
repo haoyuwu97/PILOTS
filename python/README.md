@@ -843,3 +843,19 @@ nearest observed below-threshold ticks on either side. A missing neighbor is lab
 The iterator uses constant memory. Its runs describe observed regional occupancy.
 Individual residence times require stable particle identities, and faster exits or
 reentries can occur between any two observations.
+
+### Two-dimensional rectangular cell averages
+
+Use `RectangularGrid(x_edges, z_edges, length_unit)` and
+`rectangular_cell_averages(values, source=grid_a, target=grid_b)` from
+`pilotsio.rectangular_transfer` with the NumPy extra. Values are signed or
+unsigned cell averages with trailing axes (z, x). Species, time or other
+leading axes pass through the same overlap calculation. Both grids cover
+the same rectangle in the same physical units. The algorithm integrates a
+piecewise-constant source field over each target cell and preserves its
+area integral. Include a material interface among the target edges when two
+regions require separate inventories. For a linear readout defined on the
+target cells, exchanging source and target grids maps the readout weights
+back to source cells under the area-weighted inner product. A spatially
+varying probe can lose information when both the field and the probe are
+averaged over coarse cells. Compare its readout across resolutions.

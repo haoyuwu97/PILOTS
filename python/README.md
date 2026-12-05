@@ -110,7 +110,7 @@ It does not recalculate distances from source coordinates.
 
 Start with a completed native run. Set `general.expected_frame_count` to
 the known input count and configure one or more
-[`projected_accessibility` measures](../docs/sphinx/source/measures-reference.rst).
+[`projected_accessibility` measures](https://github.com/haoyuwu97/PILOTS/blob/4d12980ee7c9bb85f46786dc2e2ed353d48e9c6e/docs/sphinx/source/measures-reference.rst).
 Use distinct seeds with otherwise identical settings. For example, given
 instances `a` and `b` and saved steps 17, 19 and 21, extract the first
 two frames with either interface.
@@ -434,9 +434,9 @@ The exporter holds the CSV in memory and revalidates the folded document
 for each block. Use it with compact block series.
 Run `python -I tests/installed_series.py` for a manufactured ZIP example.
 
-The [periodic face histogram guide](PERIODIC_FACES.md) covers separate inventories on opposite sides of a selected plane and conversion to device cell concentrations.
+The [periodic face histogram guide](https://github.com/haoyuwu97/PILOTS/blob/4d12980ee7c9bb85f46786dc2e2ed353d48e9c6e/python/PERIODIC_FACES.md) covers separate inventories on opposite sides of a selected plane and conversion to device cell concentrations.
 
-The [periodic transfer guide](PERIODIC_TRANSFER.md) describes remapping multidimensional densities along a periodic axis, including lateral phase shifts and mismatched cell edges.
+The [periodic transfer guide](https://github.com/haoyuwu97/PILOTS/blob/4d12980ee7c9bb85f46786dc2e2ed353d48e9c6e/python/PERIODIC_TRANSFER.md) describes remapping multidimensional densities along a periodic axis, including lateral phase shifts and mismatched cell edges.
 
 ### Two-time exchange bounds from integer inventories
 

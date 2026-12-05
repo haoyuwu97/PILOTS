@@ -62,3 +62,33 @@ alongside the receipt. Using the exclusive forecast-origin index as `stop`
 rejects any selected frame at or beyond that origin. Earlier package versions
 that only generate automated selections can continue to emit `recent` and
 `spaced` receipts directly for this reducer.
+
+## Compare cohorts on common temporal support
+
+`pilotsio.cohort_weights.common_cohort_weights` computes a single target
+distribution over chronological strata for two or more named cohort masks.
+Use the same weights for each molecular species and depth cell. If any cohort
+has fewer than `min_count` observations in a stratum, that stratum contributes
+zero to every cohort. On the remaining strata, masses are proportional to
+the harmonic mean of cohort counts. Each cohort's frame weights sum to one
+when shared support exists. With zero shared support the weights are zero and
+requesting means raises a ValueError.
+
+```python
+from pilotsio.cohort_weights import common_cohort_weights
+
+design = common_cohort_weights(
+    {"near": near_frames, "far": far_frames}, block_edges,
+    history_id=parent_window_id, min_count=2,
+)
+profiles = design.means(counts)  # (cohort, species, depth), original count units
+```
+
+Use one chronological frame grid and one parent per call. Integer edges are
+half-open frame ordinals. For irregular sampling derive edges from the actual
+timestamps for the physical windows of interest. Masks may overlap on a frame.
+The design returns raw support per stratum and cohort, normalized stratum
+weights, and all frame weights; retain the masks, units, timestamps and source
+digest in the caller's record. Stratum width and support cutoff change the
+estimand. Inspect their influence before treating selected histories as a
+material response. The method supplies no confidence level.

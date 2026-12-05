@@ -826,3 +826,9 @@ spacing and number of intervals contributing to each window are returned in
 `largest_spacing` and `intervals`. Adjacent segments can supply both sides
 of an instantaneous change at a shared time. An exposure covering unsampled
 time between segments raises an error.
+
+### Cyclic scans on nonuniform drive grids
+
+`pilotsio.scan_cycles.integrate_scan_cycle(times, drive, observations)` integrates one outward and return excursion in acquisition order. Install the NumPy extra with `pip install '.[histograms]'`. Input times and drive are one-dimensional vectors. Trailing observable axes may index species, positions, or readouts observed together.
+
+The result exposes the union of drive knots and the opening (increasing minus decreasing branch) on the left and right of each interval. The signed integral has units of observable times drive. The positive and negative integrals split linear zero crossings before accumulation, so cancellation is visible. Differently spaced legs, repeated values during holds, and one-sided observations at a reversal are supported. Matching drive endpoints and exactly one reversal are required. Split repeated cycles before integration. The piecewise-linear interpolation does not infer unsampled curvature or enforce a periodic response.

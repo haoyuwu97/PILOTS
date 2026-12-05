@@ -40,3 +40,5 @@ jobs:
           "$py" -m pip install ./python
           "$py" -I python/tests/installed_results.py --pilots "$RUNNER_TEMP/pilots-prefix/bin/pilots"
           "$py" -I python/tests/installed_frames.py --pilots "$RUNNER_TEMP/pilots-prefix/bin/pilots"
+          "$py" -m pip install "./python[histograms]"
+          "$py" -I python/tests/test_paired_concentration.py

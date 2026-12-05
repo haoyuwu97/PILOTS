@@ -924,3 +924,31 @@ integral in proportion. The weighted mean divides by that area. To compute
 an areal amount per projected aperture width, divide the per-width integral
 by the physical x aperture in metres. Leading time, sample or species axes
 and complex phase are retained.
+
+### Paired spatial concentration contrast
+
+With the `histograms` extra installed, `pilotsio.paired_concentration.paired_log_contrast`
+accepts two synchronous concentration arrays in (observations, fixed cells) order,
+cell volumes, and disjoint index lists for the reference and sample regions.
+It averages each species over equally weighted observations first. It then
+volume-averages the cellwise sum of the two log mean concentrations in each
+region. The contrast is reference minus sample. Zero observations contribute
+to time averages. When a species is absent throughout the sampled history in
+any selected cell, the contrast is undefined (`None`). The result still reports
+cellwise positive counts by species, simultaneous detections and the supported
+fraction of regional volume. Accepted concentration units are mol/m3, mol/L, mmol/L, sites/nm3 and
+sites/angstrom3. Supported volumes use m3, nm3 or angstrom3. The unit
+strings and history ID travel with the result. Distinct observation times and prior spatial averaging can both
+affect support. Physical interpretation requires the sampling model and the
+specified grid. This is a finite-history concentration statistic.
+
+```python
+from pilotsio.paired_concentration import paired_log_contrast
+
+summary = paired_log_contrast(
+    {"A": [[2, 1], [0, 1]], "B": [[0, 1], [4, 1]]},
+    cell_volumes=[1, 1], reference_cells=[0], sample_cells=[1],
+    concentration_unit="mol/m3", volume_unit="nm3", history_id="liquid-run",
+)
+# log(2); the species were seen at different times in reference cell 0.
+```

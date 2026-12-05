@@ -68,3 +68,62 @@ def rectangular_cell_averages(values, *, source, target):
     along_x = _transfer_axis(field, source.x_edges, target.x_edges, -1)
     result = _transfer_axis(along_x, source.z_edges, target.z_edges, -2)
     return result.copy() if result is field else result
+
+
+def _nested_blocks(edges, partitions):
+    indices = np.searchsorted(edges, partitions)
+    if (indices[0] != 0 or indices[-1] != len(edges) - 1 or
+            not np.array_equal(edges[indices], partitions)):
+        raise ValueError("Block edges must be source edges and span the same domain")
+    blocks = []
+    for first, last in zip(indices[:-1], indices[1:]):
+        local = edges[first:last + 1]
+        widths = np.diff(local)
+        span = local[-1] - local[0]
+        if not np.isfinite(span):
+            raise ValueError("Block width exceeds float64 range")
+        weights = widths / span
+        centers = (local[:-1] - local[0]) / span + 0.5 * weights
+        centers -= weights @ centers
+        variance = weights @ (centers * centers)
+        if len(widths) > 1 and (not np.all(weights > 0) or variance <= 0):
+            raise ValueError("Subcell moments are unresolved on the supplied block")
+        dual = weights * centers / variance if variance > 0 else np.zeros_like(centers)
+        blocks.append((slice(first, last), weights, centers, dual))
+    return blocks
+
+
+def rectangular_affine_projection(values, *, grid, blocks):
+    """Project signed densities onto a local affine basis on nested rectangles.
+
+    Results are cell averages on the original grid. Each block preserves the
+    integral of the field and its first x and z moments, computed at the source
+    cell centers. Leading axes (e.g. species or frame) remain independent.
+    One-cell directions have no resolved slope. The fit uses cell area as its
+    weight and does not preserve positivity, extrema or higher moments.
+    Include physical interfaces among block edges to avoid smoothing across them.
+    """
+    if not isinstance(grid, RectangularGrid) or not isinstance(blocks, RectangularGrid):
+        raise TypeError("grid and blocks must be RectangularGrid instances")
+    if grid.length_unit != blocks.length_unit:
+        raise ValueError("Convert grid and block edges to the same length unit")
+    field = _real(values, "signed cell averages")
+    shape = (grid.z_edges.size - 1, grid.x_edges.size - 1)
+    if field.ndim < 2 or field.shape[-2:] != shape:
+        raise ValueError("Final axes must match the source (z, x) cell counts")
+    x_blocks = _nested_blocks(grid.x_edges, blocks.x_edges)
+    z_blocks = _nested_blocks(grid.z_edges, blocks.z_edges)
+    output = np.empty_like(field)
+    for iz, wz, z, dz in z_blocks:
+        for ix, wx, x, dx in x_blocks:
+            patch = field[..., iz, ix]
+            depth_means = patch @ wx
+            mean = depth_means @ wz
+            x_slope = (patch @ dx) @ wz
+            z_slope = depth_means @ dz
+            output[..., iz, ix] = (mean[..., None, None]
+                                   + x_slope[..., None, None] * x
+                                   + z_slope[..., None, None] * z[:, None])
+    if not np.isfinite(output).all():
+        raise ValueError("Affine approximation exceeds float64 range")
+    return output

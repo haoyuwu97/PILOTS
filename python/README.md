@@ -860,6 +860,16 @@ back to source cells under the area-weighted inner product. A spatially
 varying probe can lose information when both the field and the probe are
 averaged over coarse cells. Compare its readout across resolutions.
 
+To preserve the charge and dipole of each coarse patch on the original mesh,
+use `rectangular_affine_projection(values, grid=fine_grid, blocks=coarse_grid)`.
+Block edges must coincide with the original grid edges. Within each block the
+area-weighted least-squares fit retains the mean and the resolved lateral and
+depth slopes. The reconstruction has the original shape and field units. This
+is useful for signed excess densities, where two patches with equal total
+charge can produce different electrostatic fields. The fit can overshoot the
+input range. For species requiring positivity, use the conservative constant
+cell averages or supply a separately verified reconstruction.
+
 ### Oriented flux through a face segment
 
 `pilotsio.face_flux.integrate_face_flux` integrates finite-volume face

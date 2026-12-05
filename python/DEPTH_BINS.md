@@ -30,3 +30,15 @@ constant profile. Keep the upstream species, trajectory, units, sampling
 window and source identity with this numerical observation when saving
 a versioned molecular dataset. Existing readers, per-layer moment functions
 and remapping interfaces retain their published APIs.
+
+## Resolve the spatial support of a particle histogram
+
+`count_window_bounds(counts, cell_edges_nm=edges, window_nm=[a, b])`
+accepts integer site counts with depth on the last axis. A measurement window
+can cut through source bins. The lower endpoint counts only fully enclosed
+bins, and the upper endpoint also counts every site in the partially enclosed
+bins. For example, counts `[2, 5, 3]` on edges `[0, 1, 3, 4]` nm allow
+2–7 sites in `[0, 2)` nm. Moving the right edge to 3 nm gives exactly 7.
+The endpoints are feasible assignments of unobserved positions for the chosen
+window. They express bin resolution, not finite-time sampling uncertainty.
+For adjacent windows, both endpoints must respect the same total stock.

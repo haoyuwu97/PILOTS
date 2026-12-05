@@ -2,8 +2,47 @@
 
 from dataclasses import dataclass
 import operator
+from typing import NamedTuple
 
 import numpy as np
+
+from .periodic_faces import _edges
+
+
+class CountBounds(NamedTuple):
+    """Sharp minimum and maximum site counts, preserving leading input axes."""
+
+    minimum: object
+    maximum: object
+
+
+def count_window_bounds(counts, *, cell_edges_nm, window_nm):
+    """Bound site counts in a physical window from integer depth histograms.
+
+    The last axis is the source depth grid. Frame and species axes, when
+    supplied, remain separate. Source and window edges use the same nm axis
+    and left-closed/right-open convention, including the domain's terminal
+    edge if it was included by the source histogram. A bin touching a window
+    at only one edge contributes no sites from outside. No distribution of
+    the sites within a partially occupied bin is assumed.
+
+    Each endpoint is attainable for this window. Different windows on the
+    same histogram share particles, so their endpoints need not be jointly
+    attainable. Python-integer sums preserve large unsigned inventories.
+    """
+    edges = _edges(cell_edges_nm, "cell_edges_nm")
+    window = _edges(window_nm, "window_nm")
+    if len(window) != 2 or window[0] < edges[0] or window[1] > edges[-1]:
+        raise ValueError("window_nm must contain two ends inside the histogram")
+    hist = np.asarray(counts)
+    if (hist.ndim < 1 or hist.shape[-1] != len(edges) - 1
+            or hist.dtype.kind not in "iu" or (hist < 0).any()):
+        raise ValueError("supply nonnegative integer site counts on the final axis")
+    low, high = window
+    whole = (edges[:-1] >= low) & (edges[1:] <= high)
+    possible = (edges[:-1] < high) & (edges[1:] > low)
+    return CountBounds(hist[..., whole].sum(axis=-1, dtype=object),
+                       hist[..., possible].sum(axis=-1, dtype=object))
 
 
 @dataclass(frozen=True)

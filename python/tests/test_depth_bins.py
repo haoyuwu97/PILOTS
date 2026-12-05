@@ -2,7 +2,34 @@ import unittest
 
 import numpy as np
 
-from pilotsio.depth_bins import DepthObservation, observe, reconstruct
+from pilotsio.depth_bins import DepthObservation, count_window_bounds, observe, reconstruct
+
+
+class WindowSupport(unittest.TestCase):
+    def test_fractional_bins_aligned_bins_and_preserved_channels(self):
+        edges = [1., 2., 5., 6.]
+        counts = [[0, 3, 2], [5, 1, 7]]
+        lower, upper = count_window_bounds(counts, cell_edges_nm=edges, window_nm=[1.5, 5.8])
+        np.testing.assert_array_equal(lower, [3, 1])
+        np.testing.assert_array_equal(upper, [5, 13])
+        self.assertEqual(count_window_bounds(counts[0], cell_edges_nm=edges, window_nm=[3, 4]), (0, 3))
+        self.assertEqual(count_window_bounds(counts[0], cell_edges_nm=edges, window_nm=[2, 5]), (3, 3))
+
+    def test_complement_and_large_counts(self):
+        counts = np.array([2**63, 2**63], dtype=np.uint64)
+        left = count_window_bounds(counts, cell_edges_nm=[0, 2, 4], window_nm=[0, 3])
+        right = count_window_bounds(counts, cell_edges_nm=[0, 2, 4], window_nm=[3, 4])
+        self.assertEqual(left, (2**63, 2**64))
+        self.assertEqual(left.minimum + right.maximum, 2**64)
+        self.assertEqual(left.maximum + right.minimum, 2**64)
+
+    def test_reject_unsupported_windows_and_histograms(self):
+        for window in ([0, 0], [-1, 2], [0, 3], [0, 1, 2], [0, np.nan]):
+            with self.assertRaises(ValueError):
+                count_window_bounds([2, 3], cell_edges_nm=[0, 1, 2], window_nm=window)
+        for counts in ([-1, 3], [2.5, 3.5], [True, False], [2], 2):
+            with self.assertRaises(ValueError):
+                count_window_bounds(counts, cell_edges_nm=[0, 1, 2], window_nm=[0, 1])
 
 
 class GroupedDepthLabels(unittest.TestCase):

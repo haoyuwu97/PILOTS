@@ -859,3 +859,30 @@ target cells, exchanging source and target grids maps the readout weights
 back to source cells under the area-weighted inner product. A spatially
 varying probe can lose information when both the field and the probe are
 averaged over coarse cells. Compare its readout across resolutions.
+
+### Oriented flux through a face segment
+
+`pilotsio.face_flux.integrate_face_flux` integrates finite-volume face
+densities along an exterior or interior mesh plane. Supply the rectilinear
+grid, axis normal to the plane, explicit plane index and sign of its normal.
+The optional interval clips individual face cells by physical overlap on
+a nonuniform grid. Signed real or complex samples may have leading time
+and species axes. For example, for an x-directed electric current density
+`jx` in A/m², a right-edge contact between z=0 and 12 nm gives
+
+```python
+from pilotsio.face_flux import integrate_face_flux
+from pilotsio.rectangular_transfer import RectangularGrid
+
+grid = RectangularGrid(x_edges_nm, z_edges_nm, "nm")
+current_per_width = integrate_face_flux(
+    jx, grid=grid, axis="x", face_index=len(x_edges_nm)-1,
+    normal=1, interval=(0., 12.),
+)
+```
+
+The example returns A/m of out-of-plane width. Molar flux densities return
+mol/(m s). To obtain a total current or molar rate, multiply by a physically
+specified width in metres. The caller supplies the field's density units and
+defines its positive direction. The inputs are densities on staggered faces;
+cell-centred estimates do not define the same conservative measurement.

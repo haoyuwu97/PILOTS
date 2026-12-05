@@ -886,3 +886,31 @@ mol/(m s). To obtain a total current or molar rate, multiply by a physically
 specified width in metres. The caller supplies the field's density units and
 defines its positive direction. The inputs are densities on staggered faces;
 cell-centred estimates do not define the same conservative measurement.
+
+### Depth-weighted cell-average observation
+
+Use `pilotsio.cell_readout.integrate_cell_response` for a nonnegative
+dimensionless depth response specified by piecewise-linear segments in the
+physical z coordinate. Fractional horizontal and vertical cells contribute
+their exact overlap under the finite-volume representation. For instance, a
+complex concentration amplitude in mol/m³ can be observed with a triangular
+response across three nanometres and a laterally cropped aperture:
+
+```python
+from pilotsio.cell_readout import integrate_cell_response
+from pilotsio.rectangular_transfer import RectangularGrid
+
+grid = RectangularGrid(x_edges_nm, z_edges_nm, "nm")
+obs = integrate_cell_response(concentration, grid=grid, z_knots=[3, 4, 6],
+                              response=[0, 1, 0], x_interval=[1.25, 8.75])
+amount_per_width = obs.integral_per_width  # mol/m
+concentration_mean = obs.weighted_mean     # mol/m³
+effective_area = obs.effective_area_m2     # m²
+```
+
+The response vanishes outside its knot support; all coordinates must be
+inside the mesh. Absolute response scaling changes the effective area and
+integral in proportion. The weighted mean divides by that area. To compute
+an areal amount per projected aperture width, divide the per-width integral
+by the physical x aperture in metres. Leading time, sample or species axes
+and complex phase are retained.
